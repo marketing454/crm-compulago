@@ -566,6 +566,10 @@ input[type='search'] {
   margin: -12px 0 6px;
   font-size: 15px;
 }
+.access .signin-password-hint {
+  margin: -14px 0 0;
+  font-size: 13px;
+}
 .access [role='alert'] {
   color: #a22;
 }
@@ -1298,7 +1302,7 @@ input[type='search']:focus {
 .access form > a {
   margin: auto;
 }
-.access button:not(#show) {
+.access form > button {
   background: linear-gradient(110deg, #006a4d, #008760);
   box-shadow: 0 5px 14px #00876024;
 }
@@ -1879,7 +1883,7 @@ input[type='search']:focus {
 .account-pipeline .pipeline-card {
   cursor: auto;
 }
-.account-pipeline[data-pipeline-editable] .pipeline-card:not([aria-busy='true']) {
+.account-pipeline[data-pipeline-editable] .pipeline-card:not([aria-busy='true'], [data-pipeline-readonly]) {
   cursor: grab;
 }
 .account-pipeline.is-panning,

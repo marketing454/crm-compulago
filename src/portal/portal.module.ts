@@ -26,6 +26,7 @@ import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
 import { crmEnv } from '../runtime-config';
+import { canViewCommercialTeam, superAdminApproval } from './corporate-profiles';
 import {
   authenticatedPage,
   accountPipeline,
@@ -50,13 +51,13 @@ function positiveInt(value: string | undefined) {
   return /^\d+$/.test(value) && Number.isSafeInteger(id) && id >= 1 ? id : null;
 }
 
-function moduleScope(key: string, query: Record<string, string>, isAdmin: boolean) {
+function moduleScope(key: string, query: Record<string, string>, team: boolean) {
   const filter: SectionFilter = {};
   const parts: string[] = [];
   const allow: Record<string, (keyof SectionFilter)[]> = {
-    oportunidades: [...(isAdmin ? ['agente' as const] : []), 'cliente', 'estado', 'etapa', 'grupo', 'desde', 'hasta', 'categoria'],
+    oportunidades: [...(team ? ['agente' as const] : []), 'cliente', 'estado', 'etapa', 'grupo', 'desde', 'hasta', 'categoria'],
     aprobaciones: ['cliente', 'agente'],
-    clientes: isAdmin
+    clientes: team
       ? ['agente', 'nivel', 'tipo_empresa', 'segmento', 'tipo_cuenta', 'cuenta']
       : ['nivel', 'tipo_empresa', 'segmento', 'tipo_cuenta', 'cuenta'],
     usuarios: ['departamento', 'rol'],
@@ -161,7 +162,7 @@ function csvCell(value: unknown) {
 function actionToast(action: unknown, id: unknown) {
   const act = String(action ?? '');
   if (act === 'eliminar') return 'eliminado';
-  if (act === 'APROBADO') return 'aprobado';
+  if (act === 'APROBADO' || act === superAdminApproval) return 'aprobado';
   if (act === 'RECHAZADO') return 'rechazado';
   if (act === 'solicitar' || (act === 'guardar' && !Number(id))) return 'creado';
   return 'guardado';
@@ -240,7 +241,7 @@ class PortalController {
     const desde = dateRe.test(query.desde ?? '') ? query.desde : undefined;
     const hasta = dateRe.test(query.hasta ?? '') ? query.hasta : undefined;
     const categoria = verticalSegments.includes(query.categoria ?? '') ? query.categoria : undefined;
-    const ejecutivo = user.rol === 'ADMIN' ? positiveInt(query.ejecutivo) || undefined : undefined;
+    const ejecutivo = canViewCommercialTeam(user) ? positiveInt(query.ejecutivo) || undefined : undefined;
     return this.store.commercialSummary(user, { desde, hasta, categoria, ejecutivo });
   }
 
@@ -424,7 +425,7 @@ class PortalController {
       this.store.accountPipeline(user),
       admin ? pipelineAccountEditor(this.store, csrf) : '',
     ]);
-    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf) + editor + pipelineOpportunityDialog(csrf));
+    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + editor + pipelineOpportunityDialog(csrf));
   }
 
   @Post('/app/cuentas/estado/oportunidades')
@@ -613,7 +614,7 @@ class PortalController {
   async customer(@Param('id') id: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) {
     const user = await this.currentUser(request);
     if (!user) return reply.redirect('/login', 302);
-    const customer = await this.store.customer(user, Number(id));
+    const customer = await this.store.customer(user, Number(id), true);
     if (!customer) return reply.code(404).send();
     const [benefits, tickets, contacts, opportunities] = await Promise.all([
       isPlpHibernating() ? [] : this.store.benefits(customer),
@@ -889,7 +890,7 @@ class PortalController {
     if (!plpActive && (plpSections.includes(key) || (key === 'clientes' && query.ajuste !== undefined))) {
       return this.lockedPlpAccess(reply, user);
     }
-    const scope = moduleScope(key, query, admin);
+    const scope = moduleScope(key, query, canViewCommercialTeam(user));
     if (!scope) return reply.code(404).send();
     const menu = sections(user, scope.filter);
     if (!Object.hasOwn(menu, key)) return reply.code(403).send();
@@ -911,7 +912,7 @@ class PortalController {
     ) {
       const links: string[] = [];
       if (cliente) {
-        const record = await this.store.customer(user, cliente);
+        const record = await this.store.customer(user, cliente, key === 'oportunidades');
         if (!record) return reply.code(404).send();
         links.push(`<a href="/clientes/${cliente}">← ${escapeHtml(record.nombre)}</a>`);
         links.push(`<a href="/tickets?cliente=${cliente}">Tickets</a>`);
@@ -1071,7 +1072,7 @@ class PortalController {
         .code(user.rol === 'ADMIN' ? HttpStatus.LOCKED : HttpStatus.NOT_FOUND).send();
     }
     if (key && (!user || !Object.hasOwn(sections(user), key))) return reply.code(403).send();
-    const scope = moduleScope(key ?? '', request.query as Record<string, string>, user?.rol === 'ADMIN');
+    const scope = moduleScope(key ?? '', request.query as Record<string, string>, Boolean(user && canViewCommercialTeam(user)));
     if (
       !scope ||
       (scope.filter.cliente && form.cliente !== undefined && Number(form.cliente) !== scope.filter.cliente)

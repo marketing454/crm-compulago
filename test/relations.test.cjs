@@ -173,6 +173,19 @@ test('perfil, recuperación de contraseña y exportación CSV están habilitados
   assert.match(opportunitiesHtml, /href="\/portal\/oportunidades\/exportar"/);
 });
 
+test('el registro comparte la portada del ingreso y muestra los cinco perfiles del CRM', () => {
+  const { publicRegistration } = require('../dist/portal/forms');
+  const html = publicRegistration('tok', false);
+  assert.match(html, /class="signin"[\s\S]*?crm-equipo-comercial\.webp[\s\S]*?action="\/registro"/);
+  assert.deepEqual([...html.matchAll(/<option value="[^"]+">([^<]+)<\/option>/g)].map((match) => match[1]), [
+    'SuperAdmin',
+    'Jefe',
+    'Coordinador/Líder Corporativo',
+    'Ejecutivo Corporativo',
+    'Ejecutivo B2B Store',
+  ]);
+});
+
 test('Cuentas muestra solo las columnas comerciales y el borrado depende de una selección', async () => {
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin' };
   const accounts = [
@@ -258,13 +271,13 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
     admin,
     'usuarios',
     'Usuarios',
-    [{ _id: 2, Usuario: 'Admin', Rol: 'ADMIN' }, { _id: 3, _agente: 3, Usuario: 'Soporte', Rol: 'SOPORTE' }],
+    [{ _id: 2, Usuario: 'Admin', Rol: 'ADMIN' }, { _id: 3, _agente: 3, _perfil: 'EJECUTIVO_CORP', Usuario: 'Asesor', Rol: 'SOPORTE' }],
     'tok',
     {},
   );
   assert.match(usersModule, /Crear usuario/);
-  assert.match(usersModule, /Administrador/);
-  assert.match(usersModule, /Agente/);
+  assert.match(usersModule, /SuperAdmin/);
+  assert.match(usersModule, /Ejecutivo Corporativo/);
 
   const calendar = moduleGroups.find((g) => g.key === 'calendario');
   const soon = comingSoonPage(calendar, calendar.items[0]);

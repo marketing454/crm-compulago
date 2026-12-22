@@ -1,0 +1,2 @@
+ALTER TABLE usuarios
+  ADD COLUMN IF NOT EXISTS perfil_corporativo VARCHAR(20) NULL;

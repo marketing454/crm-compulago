@@ -1,7 +1,8 @@
 import { accountDocument } from './accounts';
-import { escapeHtml as e, icon, labeledCheckbox, page, records } from './portal.views';
+import { escapeHtml as e, icon, labeledCheckbox, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
+import { canEditCommercialRecord, canViewCommercialTeam, corporateProfiles, isCorporateProfile, superAdminApproval } from './corporate-profiles';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
 import { editableOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions } from './opportunities';
@@ -27,6 +28,13 @@ function input(
 }
 function select(label: string, name: string, options: string[], value: unknown = '') {
   return `<label>${label}<select name="${name}">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${e(o)}</option>`).join('')}</select></label>`;
+}
+function profileSelect(label: string, selected: unknown = '', legacy = false) {
+  const options: [string, string][] = Object.entries(corporateProfiles);
+  if (legacy) options.push(['CLIENTE', 'Cliente'], ['SOPORTE', 'Soporte']);
+  return `<label>${label}<select name="rol" required><option value="">Selecciona tu perfil</option>${options.map(([value, text]) =>
+    `<option value="${e(value)}"${selected === value ? ' selected' : ''}>${e(text)}</option>`,
+  ).join('')}</select></label>`;
 }
 const password = input(
   'Contraseña · mínimo 8 caracteres con letras y números',
@@ -134,10 +142,20 @@ function quickAccountDialog(token: string, advisors: AccountAdvisor[], editing =
 const registration = (token: string) =>
   `${hidden(token)}${input('Nombre o empresa', 'nombre')}${select('Perfil', 'rol', ['CLIENTE', 'SOPORTE'])}${input('NIT o cédula · obligatorio para clientes', 'nit', '', 'text', 'maxlength="50"')}${input('Teléfono', 'telefono', '', 'tel')}${input('Correo', 'email', '', 'email')}${password}${submit('solicitar', 'Enviar solicitud')}`;
 export function publicRegistration(token: string, sent: boolean, error = '') {
-  return page(
-    'Solicitar acceso',
-    `<main class="registration"><a href="/login">← Volver al ingreso</a><form class="card fields" method="post" action="/registro"><h1>Solicitar acceso</h1>${error ? `<p role="alert">${e(error)}</p>` : ''}${sent ? '<p>Solicitud recibida. Administración revisará tu acceso.</p>' : registration(token)}</form></main>`,
-  );
+  return signinPage('Solicitar acceso', `<form method="post" action="/registro">
+    <h2 id="signin-title">Solicitar acceso</h2>
+    ${error ? `<p role="alert">${e(error)}</p>` : ''}
+    ${sent ? '<p class="notice" role="status">Solicitud recibida. Un SuperAdmin revisará tu acceso.</p>' : `
+      ${hidden(token)}
+      ${input('Nombre completo', 'nombre', '', 'text', 'required maxlength="100" autocomplete="name"')}
+      ${profileSelect('Perfil')}
+      ${input('Teléfono', 'telefono', '', 'tel', 'required maxlength="50" autocomplete="tel"')}
+      ${input('Correo corporativo', 'email', '', 'email', 'required maxlength="254" autocomplete="email" placeholder="nombre@empresa.com"')}
+      <label>Contraseña${passwordInput('new-password', 72, 8)}</label>
+      <p class="signin-password-hint">Mínimo 8 caracteres con letras y números.</p>
+      ${submit('solicitar', 'Enviar solicitud ' + icon('ArrowRight'))}`}
+    <a href="/login">Volver al ingreso</a>
+  </form>`);
 }
 export function contactPage(token: string, sent = false, error = '') {
   const fields =
@@ -368,9 +386,10 @@ export async function modulePage(
       items.push(deleteBtn(id, 'este departamento'));
     } else if (admin && ['registros', 'aprobaciones'].includes(key)) {
       if (row.Estado === 'PENDIENTE') {
-        items.push(
-          iconPost(id, 'APROBADO', 'Check', 'Aprobar', '¿Confirmas aprobar esta solicitud?', 'ok', 'ok'),
-        );
+        const privileged = key === 'registros' && row.Perfil === 'SUPERADMIN';
+        items.push(privileged
+          ? iconPost(id, superAdminApproval, 'Check', 'Aprobar como SuperAdmin', '¿Confirmas otorgar acceso completo al CRM como SuperAdmin?', 'ok', 'ok')
+          : iconPost(id, 'APROBADO', 'Check', 'Aprobar', '¿Confirmas aprobar esta solicitud?', 'ok', 'ok'));
         items.push(
           iconPost(id, 'RECHAZADO', 'X', 'Rechazar', '¿Confirmas rechazar esta solicitud?', 'warn', 'danger'),
         );
@@ -378,8 +397,10 @@ export async function modulePage(
       if (key === 'aprobaciones' || row.Estado === 'PENDIENTE') items.push(modeLink('Pencil', 'Editar', id));
       items.push(deleteBtn(id, 'esta solicitud'));
     } else if (key === 'oportunidades' && staff) {
-      items.push(modeLink('Pencil', 'Editar oportunidad', id));
-      items.push(deleteBtn(id, 'esta oportunidad'));
+      if (canEditCommercialRecord(user, row._agente)) {
+        items.push(modeLink('Pencil', 'Editar oportunidad', id));
+        items.push(deleteBtn(id, 'esta oportunidad'));
+      }
     } else if (admin) {
       items.push(modeLink('Pencil', 'Editar', id));
       items.push(deleteBtn(id, 'este registro'));
@@ -399,7 +420,7 @@ export async function modulePage(
   const adding = create && query.nuevo === '1' && !id;
   if (!canEditRow && !adding) {
     if (key !== 'clientes') return records(title, rows, tools, actions, admin, key);
-    const agents = admin && typeof store?.query === 'function'
+    const agents = canViewCommercialTeam(user) && typeof store?.query === 'function'
       ? await store.query("SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre")
       : [];
     const selected = new URLSearchParams(scope);
@@ -418,7 +439,7 @@ export async function modulePage(
         ${filterSelect('Estado', 'tipo_cuenta', accountStatuses.map((value) => ({ value, label: value })))}
         ${filterSelect('Tipo', 'tipo_empresa', companyTypes.map((value) => ({ value, label: value })))}
         ${filterSelect('Segmento', 'segmento', verticalSegments.map((value) => ({ value, label: segmentLabels[value] ?? value })))}
-        ${admin ? filterSelect('Ejecutivo', 'agente', agents.map((agent) => ({ value: String(agent.id), label: agent.nombre }))) : ''}
+        ${canViewCommercialTeam(user) ? filterSelect('Ejecutivo', 'agente', agents.map((agent) => ({ value: String(agent.id), label: agent.nombre }))) : ''}
         ${selected.has('nivel') ? `<input type="hidden" name="nivel" value="${e(selected.get('nivel'))}">` : ''}
         <div class="accounts-filter-actions">${clearFilters}<button type="submit">Aplicar filtros</button></div>
       </form>
@@ -461,12 +482,14 @@ export async function modulePage(
   if (key === 'usuarios') {
     const options = await store.query('SELECT id,nombre FROM departamentos ORDER BY nombre');
     const [person] = id
-      ? await store.query('SELECT nombre,email,telefono,rol,departamento_id FROM usuarios WHERE id=?', [id])
+      ? await store.query('SELECT nombre,email,telefono,rol,departamento_id,perfil_corporativo FROM usuarios WHERE id=?', [id])
       : [];
     const assigned = person?.departamento_id ?? (query.departamento ? Number(query.departamento) : null);
+    const selectedProfile = person?.perfil_corporativo ??
+      ((person?.rol ?? query.rol) === 'ADMIN' ? 'SUPERADMIN' : 'EJECUTIVO_CORP');
     fields =
       input('Nombre', 'nombre', person?.nombre) +
-      `<label>Rol<select name="rol"><option value="SOPORTE" ${(person?.rol ?? query.rol ?? 'SOPORTE') === 'SOPORTE' ? 'selected' : ''}>Agente (Soporte)</option><option value="ADMIN" ${(person?.rol ?? query.rol) === 'ADMIN' ? 'selected' : ''}>Administrador</option></select></label>` +
+      profileSelect('Perfil', selectedProfile) +
       input('Correo', 'email', person?.email, 'email') +
       input('Teléfono', 'telefono', person?.telefono, 'tel', 'maxlength="50"') +
       (id
@@ -615,7 +638,7 @@ export async function modulePage(
     );
     fields =
       input('Nombre o empresa', 'nombre', req?.nombre_empresa) +
-      select('Perfil', 'rol', ['CLIENTE', 'SOPORTE'], req?.rol_solicitado) +
+      profileSelect('Perfil', req?.rol_solicitado, !isCorporateProfile(req?.rol_solicitado)) +
       input('NIT o cédula', 'nit', req?.nit_cedula, 'text', 'maxlength="50"') +
       input('Teléfono', 'telefono', req?.telefono, 'tel', 'maxlength="50"') +
       input('Correo', 'email', req?.email, 'email');

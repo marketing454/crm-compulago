@@ -96,10 +96,10 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
     filters: { desde: '2026-01-01', categoria: 'SALUD' },
     executives: [],
     opportunities: [
-      { id: 1, estado: 'ES', razon_social: 'Estudio activo', fuente_cuenta: 'Referido', valor_estimado: 100 },
-      { id: 2, estado: 'COTIZADA', razon_social: 'Cotización histórica', valor_estimado: 200 },
-      { id: 3, estado: 'GANADA', razon_social: 'Venta histórica', valor_estimado: 300 },
-      { id: 4, estado: 'PERDIDA', razon_social: 'Oportunidad perdida', valor_estimado: 400 },
+      { id: 1, asesor_id: 3, estado: 'ES', razon_social: 'Estudio activo', fuente_cuenta: 'Referido', valor_estimado: 100 },
+      { id: 2, asesor_id: 3, estado: 'COTIZADA', razon_social: 'Cotización histórica', valor_estimado: 200 },
+      { id: 3, asesor_id: 3, estado: 'GANADA', razon_social: 'Venta histórica', valor_estimado: 300 },
+      { id: 4, asesor_id: 3, estado: 'PERDIDA', razon_social: 'Oportunidad perdida', valor_estimado: 400 },
     ],
   }, 'token');
   assert.deepEqual([...html.matchAll(/data-account-stage="([^"]*)"/g)].map((match) => match[1]), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
@@ -111,4 +111,23 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   assert.deepEqual(opportunityListScope(user, { etapa: 'PERDIDA' }), {
     where: 'WHERE o.asesor_id=? AND o.estado IN (?,?)', params: [3, 'PERDIDA', 'ABANDONADA'],
   });
+});
+
+test('Jefe y Líder consultan la cartera del equipo y mueven sus propias oportunidades', () => {
+  const { forecastPipeline } = require('../dist/portal/portal.views');
+  const { opportunityListScope } = require('../dist/portal/sections');
+  for (const perfil_corporativo of ['JEFE', 'LIDER_CORPORATIVO']) {
+    const user = { id: 3, rol: 'SOPORTE', perfil_corporativo };
+    assert.deepEqual(opportunityListScope(user, {}), { where: '', params: [] });
+    assert.deepEqual(opportunityListScope(user, { agente: 4 }), { where: 'WHERE o.asesor_id=?', params: [4] });
+    const html = forecastPipeline(user, {
+      filters: {}, executives: [],
+      opportunities: [
+        { id: 1, asesor_id: 3, estado: 'ES', razon_social: 'Oportunidad propia' },
+        { id: 2, asesor_id: 4, estado: 'ES', razon_social: 'Oportunidad del equipo' },
+      ],
+    }, 'token');
+    assert.match(html, /data-pipeline-readonly[\s\S]*Oportunidad del equipo/);
+    assert.equal([...html.matchAll(/name="origen"/g)].length, 1);
+  }
 });

@@ -12,12 +12,14 @@ import { accountDocument, invalidAccountDocumentFields, validContactPhone } from
 import { accountStatuses, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
 import { crmEnv } from '../runtime-config';
+import { canViewCommercialTeam } from './corporate-profiles';
 
 export interface User extends RowDataPacket {
   id: number;
   nombre: string;
   email: string | null;
   rol: string;
+  perfil_corporativo?: string | null;
   nivel: string | null;
   agente_id: number | null;
 }
@@ -37,7 +39,7 @@ export interface Benefit extends RowDataPacket {
 }
 
 const userFields =
-  'id, nombre, email, telefono, tax_id, rol, nivel, agente_id, departamento_id, nivel_proyectado';
+  'id, nombre, email, telefono, tax_id, rol, perfil_corporativo, nivel, agente_id, departamento_id, nivel_proyectado';
 
 export function validPassword(password: string) {
   return (
@@ -92,7 +94,7 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async readiness(withSessions: boolean) {
-    await this.query("SELECT c.documento_cuenta, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -151,14 +153,14 @@ export class PortalStore implements OnApplicationShutdown {
     return user;
   }
 
-  async customer(user: User, id: number) {
+  async customer(user: User, id: number, includeTeam = false) {
     if (!Number.isSafeInteger(id) || id <= 0) return;
-    const admin = user.rol === 'ADMIN';
+    const unrestricted = user.rol === 'ADMIN' || (includeTeam && canViewCommercialTeam(user));
     const [customer] = await this.query<User>(
       `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,a.nombre agente,d.nombre departamento
     FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id LEFT JOIN departamentos d ON d.id=a.departamento_id
-    WHERE c.rol='CLIENTE' AND c.id=? ${admin ? '' : user.rol === 'SOPORTE' ? 'AND c.agente_id=?' : 'AND c.id=?'}`,
-      admin ? [id] : [id, user.id],
+    WHERE c.rol='CLIENTE' AND c.id=? ${unrestricted ? '' : user.rol === 'SOPORTE' ? 'AND c.agente_id=?' : 'AND c.id=?'}`,
+      unrestricted ? [id] : [id, user.id],
     );
     return customer;
   }
@@ -171,15 +173,15 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   accountPipeline(user: User) {
-    const admin = user.rol === 'ADMIN';
+    const unrestricted = canViewCommercialTeam(user);
     return this.query(
-      `SELECT c.id _id,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
+      `SELECT c.id _id,c.agente_id _agente,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
         c.segmento_vertical Segmento,c.tipo_empresa Tipo,c.tipo_cuenta \`Estado de cuenta\`,a.nombre Agente
       FROM usuarios c
       LEFT JOIN usuarios a ON a.id=c.agente_id
-      WHERE c.rol='CLIENTE'${admin ? '' : ' AND c.agente_id=?'}
+      WHERE c.rol='CLIENTE'${unrestricted ? '' : ' AND c.agente_id=?'}
       ORDER BY c.nombre,c.id`,
-      admin ? [] : [user.id],
+      unrestricted ? [] : [user.id],
     );
   }
 
@@ -561,8 +563,8 @@ export class PortalStore implements OnApplicationShutdown {
     user: User,
     filters: { desde?: string; hasta?: string; categoria?: string; ejecutivo?: number } = {},
   ) {
-    const support = user.rol === 'SOPORTE';
-    const execId = support ? user.id : filters.ejecutivo;
+    const restricted = !canViewCommercialTeam(user);
+    const execId = restricted ? user.id : filters.ejecutivo;
 
     const opWhere: string[] = [];
     const opArgs: (number | string)[] = [];
@@ -617,9 +619,9 @@ export class PortalStore implements OnApplicationShutdown {
       ),
       this.query<RowDataPacket>(
         "SELECT id,nombre,rol FROM usuarios WHERE rol IN ('SOPORTE','ADMIN')" +
-          (support ? ' AND id=?' : '') +
+          (restricted ? ' AND id=?' : '') +
           ' ORDER BY nombre',
-        support ? [user.id] : [],
+        restricted ? [user.id] : [],
       ),
     ]);
     return {

@@ -15,6 +15,7 @@ import {
 } from './sections';
 import { projectedLevel } from '../loyalty/progress';
 import { isPlpHibernating, isPlpOperation } from '../loyalty/plp-access';
+import { corporateAccessRole, isCorporateProfile, superAdminApproval } from './corporate-profiles';
 
 export class OperationError extends Error {}
 function ensure(valid: unknown, message = 'Revisa los campos del formulario.'): asserts valid {
@@ -227,10 +228,12 @@ export async function operate(
     else await applyLevel(row, level);
   } else if (key === 'registros' && action === 'solicitar') {
     ensure(admin || support || user.id === 0);
-    const role = field('rol'),
-      email = field('email', 254).toLowerCase(),
-      nit = field('nit', 50, role === 'SOPORTE');
-    ensure(['CLIENTE', 'SOPORTE'].includes(role) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+    const role = field('rol');
+    const corporate = isCorporateProfile(role);
+    const email = field('email', 254).toLowerCase();
+    ensure(corporate || (user.id !== 0 && ['CLIENTE', 'SOPORTE'].includes(role)), 'Selecciona un perfil válido.');
+    ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+    const nit = corporate ? '' : field('nit', 50, role === 'SOPORTE');
     const password = field('password', 72);
     ensure(
       password.length >= 8 &&
@@ -255,8 +258,9 @@ export async function operate(
     switch (key) {
       case 'registros':
       case 'aprobaciones': {
-        ensure(['APROBADO', 'RECHAZADO', 'guardar', 'eliminar'].includes(action));
         const registration = key === 'registros';
+        ensure(['APROBADO', 'RECHAZADO', 'guardar', 'eliminar'].includes(action) ||
+          (registration && action === superAdminApproval));
         const table = registration ? 'solicitudes_registro' : 'solicitudes_cambio';
         const approvalType = registration ? '' : " AND tipo_cambio='NIVEL'";
         if (action === 'eliminar') {
@@ -269,10 +273,11 @@ export async function operate(
           if (registration) {
             ensure(id);
             await one("SELECT id FROM solicitudes_registro WHERE id=? AND estado='PENDIENTE' FOR UPDATE", [id]);
-            const role = field('rol'),
-              email = field('email', 254).toLowerCase(),
-              nit = field('nit', 50, role === 'SOPORTE');
-            ensure(['CLIENTE', 'SOPORTE'].includes(role) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+            const role = field('rol');
+            const corporate = isCorporateProfile(role);
+            const email = field('email', 254).toLowerCase();
+            ensure((corporate || ['CLIENTE', 'SOPORTE'].includes(role)) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+            const nit = corporate ? '' : field('nit', 50, role === 'SOPORTE');
             await write(
               'UPDATE solicitudes_registro SET nombre_empresa=?,nit_cedula=?,email=?,telefono=?,rol_solicitado=? WHERE id=?',
               [field('nombre'), nit, email, field('telefono', 50, true), role, id],
@@ -292,26 +297,31 @@ export async function operate(
         const pending = await one(`SELECT * FROM ${table} WHERE id=? AND estado='PENDIENTE'${approvalType} FOR UPDATE`, [
           id,
         ]);
-        if (action === 'APROBADO') {
+        const approved = action === 'APROBADO' || action === superAdminApproval;
+        if (approved) {
           if (registration) {
+            const profile = isCorporateProfile(pending.rol_solicitado) ? pending.rol_solicitado : null;
+            const role = profile ? corporateAccessRole(profile) : pending.rol_solicitado;
             ensure(
-              ['CLIENTE', 'SOPORTE'].includes(pending.rol_solicitado) && pending.password,
+              (profile || ['CLIENTE', 'SOPORTE'].includes(role)) && pending.password,
               'Se requiere una solicitud con contraseña y perfil válido.',
             );
+            ensure((role === 'ADMIN') === (action === superAdminApproval), 'Confirma el perfil indicado en la solicitud.');
             const [agent] = await db.execute<RowDataPacket[]>(
               "SELECT id FROM usuarios WHERE id=? AND rol='SOPORTE'",
               [pending.solicitante_id],
             );
             await write(
-              "INSERT INTO usuarios(nombre,email,telefono,tax_id,password,rol,nivel,agente_id) VALUES(?,?,?,?,?,?,'PLATA',?)",
+              "INSERT INTO usuarios(nombre,email,telefono,tax_id,password,rol,perfil_corporativo,nivel,agente_id) VALUES(?,?,?,?,?,?,?,'PLATA',?)",
               [
                 pending.nombre_empresa,
                 pending.email,
                 pending.telefono,
                 pending.nit_cedula,
                 pending.password,
-                pending.rol_solicitado,
-                pending.rol_solicitado === 'CLIENTE' ? (agent[0]?.id ?? null) : null,
+                role,
+                profile,
+                role === 'CLIENTE' ? (agent[0]?.id ?? null) : null,
               ],
             );
           } else {
@@ -328,7 +338,7 @@ export async function operate(
         const resolution = registration
           ? 'approved_by=?,approved_at=NOW()'
           : 'aprobado_por_id=?,fecha_resolucion=NOW()';
-        await write(`UPDATE ${table} SET estado=?,${resolution} WHERE id=?`, [action, user.id, id]);
+        await write(`UPDATE ${table} SET estado=?,${resolution} WHERE id=?`, [approved ? 'APROBADO' : action, user.id, id]);
         break;
       }
       case 'usuarios': {
@@ -354,14 +364,16 @@ export async function operate(
           await write('DELETE FROM usuarios WHERE id=?', [id]);
           break;
         }
-        const role = field('rol');
+        const selection = field('rol');
+        const profile = isCorporateProfile(selection) ? selection : null;
+        const role = profile ? corporateAccessRole(profile) : selection;
         ensure(['ADMIN', 'SOPORTE'].includes(role), 'Selecciona un rol válido.');
         if (id === user.id) ensure(role === 'ADMIN', 'No puedes cambiar tu propio rol de administrador.');
         const assigned = Number(field('asignado', 12, true)) || null;
         if (assigned) await one('SELECT id FROM departamentos WHERE id=? FOR UPDATE', [assigned]);
         const email = field('email', 254);
         ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-        const params = [field('nombre'), email, field('telefono', 50, true), role, assigned];
+        const params = [field('nombre'), email, field('telefono', 50, true), role, profile, assigned];
         if (id) {
           await one("SELECT id FROM usuarios WHERE id=? AND rol IN ('ADMIN','SOPORTE') FOR UPDATE", [id]);
           const nextPassword = field('password', 72, true);
@@ -374,12 +386,12 @@ export async function operate(
               'La contraseña debe tener al menos 8 caracteres, letras y números y hasta 72 bytes.',
             );
             await write(
-              'UPDATE usuarios SET nombre=?,email=?,telefono=?,rol=?,departamento_id=?,password=? WHERE id=?',
+              'UPDATE usuarios SET nombre=?,email=?,telefono=?,rol=?,perfil_corporativo=?,departamento_id=?,password=? WHERE id=?',
               [...params, await hash(nextPassword, 12), id],
             );
           } else {
             await write(
-              'UPDATE usuarios SET nombre=?,email=?,telefono=?,rol=?,departamento_id=? WHERE id=?',
+              'UPDATE usuarios SET nombre=?,email=?,telefono=?,rol=?,perfil_corporativo=?,departamento_id=? WHERE id=?',
               [...params, id],
             );
           }
@@ -392,7 +404,7 @@ export async function operate(
               Buffer.byteLength(password) <= 72,
           );
           id = await write(
-            "INSERT INTO usuarios(nombre,email,telefono,rol,departamento_id,nivel,password) VALUES(?,?,?,?,?,'PLATA',?)",
+            "INSERT INTO usuarios(nombre,email,telefono,rol,perfil_corporativo,departamento_id,nivel,password) VALUES(?,?,?,?,?,?,'PLATA',?)",
             [...params, await hash(password, 12)],
           );
         }

@@ -1,5 +1,6 @@
 import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
+import { canViewCommercialTeam } from './corporate-profiles';
 import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
 export interface ModuleSubItem {
@@ -236,10 +237,10 @@ export interface SectionFilter {
   cuenta?: string;
 }
 
-export function opportunityListScope(user: Pick<User, 'id' | 'rol'>, filter: SectionFilter) {
+export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_corporativo'>, filter: SectionFilter) {
   const where: string[] = [];
   const params: (number | string)[] = [];
-  const advisor = user.rol === 'SOPORTE' ? user.id : filter.agente;
+  const advisor = canViewCommercialTeam(user) ? filter.agente : user.id;
   for (const [column, value] of [
     ['o.asesor_id=?', advisor],
     ['o.cliente_id=?', filter.cliente],
@@ -268,13 +269,14 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol'>, filter: Sec
 export function sections(user: User, filter: SectionFilter = {}) {
   const admin = user.rol === 'ADMIN';
   const support = user.rol === 'SOPORTE';
+  const team = canViewCommercialTeam(user);
   const plpActive = !isPlpHibernating();
   const sections: Record<string, { title: string; icon: string; sql: string; params?: (number | string)[] }> =
     {};
   if (admin || support) {
     const where = ["rol='CLIENTE'"];
     const params: (number | string)[] = [];
-    if (support) {
+    if (!team) {
       where.push('agente_id=?');
       params.push(user.id);
     } else if (filter.agente) {
@@ -302,7 +304,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
       params.push(filter.cuenta, filter.cuenta, filter.cuenta);
     }
     sections.clientes = {
-      title: admin ? 'Cuentas' : 'Mis cuentas',
+      title: team ? 'Cuentas' : 'Mis cuentas',
       icon: 'Building2',
       sql:
         "SELECT id _id,id _cliente,agente_id _agente,(SELECT a.nombre FROM usuarios a WHERE a.id=usuarios.agente_id) Agente,nombre Cuenta,nombre_empresa Empresa,tax_id NIT,tipo_empresa Tipo,segmento_vertical Segmento,tipo_cuenta `Estado de cuenta`,fuente_contacto Fuente,etiquetas Etiquetas,COALESCE((SELECT ct.correo FROM cuenta_contactos ct WHERE ct.cuenta_id=usuarios.id AND ct.correo IS NOT NULL ORDER BY ct.id LIMIT 1),email) Correo,telefono Teléfono," +
@@ -352,7 +354,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
       title: 'Usuarios',
       icon: 'Users',
       sql:
-        "SELECT id _id,CASE WHEN rol='SOPORTE' THEN id END _agente,departamento_id _departamento,nombre Usuario,rol Rol,email Correo,telefono Teléfono,(SELECT nombre FROM departamentos WHERE id=usuarios.departamento_id) Departamento,(SELECT COUNT(*) FROM usuarios c WHERE c.rol='CLIENTE' AND c.agente_id=usuarios.id) Cuentas,(SELECT COUNT(*) FROM tickets t WHERE t.soporte_id=usuarios.id AND t.estado NOT IN ('CERRADO','FINALIZADO')) Tickets FROM usuarios WHERE " +
+        "SELECT id _id,CASE WHEN rol='SOPORTE' THEN id END _agente,departamento_id _departamento,perfil_corporativo _perfil,nombre Usuario,rol Rol,email Correo,telefono Teléfono,(SELECT nombre FROM departamentos WHERE id=usuarios.departamento_id) Departamento,(SELECT COUNT(*) FROM usuarios c WHERE c.rol='CLIENTE' AND c.agente_id=usuarios.id) Cuentas,(SELECT COUNT(*) FROM tickets t WHERE t.soporte_id=usuarios.id AND t.estado NOT IN ('CERRADO','FINALIZADO')) Tickets FROM usuarios WHERE " +
         userWhere.join(' AND ') +
         " ORDER BY FIELD(rol,'ADMIN','SOPORTE'), nombre",
       params: userParams,

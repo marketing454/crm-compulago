@@ -478,7 +478,7 @@ if (editableBoard) {
   editableBoard.addEventListener('pointerdown', (event) => {
     const card = event.target.closest('[data-account-card]');
     const grip = event.target.closest('[data-account-grip]');
-    if (drag || !event.isPrimary || event.button !== 0 || !card || card.hasAttribute('aria-busy')) return;
+    if (drag || !event.isPrimary || event.button !== 0 || !card || card.hasAttribute('aria-busy') || card.hasAttribute('data-pipeline-readonly')) return;
     if (!grip && (event.pointerType !== 'mouse' || event.target.closest('a, button, summary, select, label'))) return;
     drag = {
       card, source: card.closest('[data-account-stage]'), pointer: event.pointerId,

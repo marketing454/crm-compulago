@@ -1,6 +1,7 @@
 import { commercialPriorities } from './commercial-priorities';
 import { icons } from 'lucide';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
+import { canEditCommercialRecord, canViewCommercialTeam, corporateProfiles, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
 import { User, Ticket, Benefit, PortalStore } from './portal.store';
 import {
   accountStatuses,
@@ -56,9 +57,9 @@ export function page(title: string, content: string, commercial = false) {
 }
 const logo = '<img class="logo" src="/public/logo.png" alt="Compulago">';
 const csrf = (token: string) => `<input type="hidden" name="csrf" value="${e(token)}">`;
-export function loginPage(token: string, error = '', notice = '') {
+export function signinPage(title: string, form: string) {
   return page(
-    'Ingreso',
+    title,
     `<main class="signin">
       <section class="cover" aria-labelledby="crm-title">
         <img class="cover-photo" src="/public/crm-equipo-comercial.webp" width="1440" height="960" alt="">
@@ -69,20 +70,28 @@ export function loginPage(token: string, error = '', notice = '') {
         </div>
       </section>
       <section class="access" aria-labelledby="signin-title">
-        <form method="post" action="/login">
+        ${form}
+      </section>
+    </main>`,
+  );
+}
+
+export function passwordInput(autocomplete: 'current-password' | 'new-password', maxlength: number, minlength?: number) {
+  return `<span class="password"><input name="password" type="password" required autocomplete="${autocomplete}" placeholder="Tu contraseña" maxlength="${maxlength}"${minlength ? ' minlength="' + minlength + '"' : ''}><button type="button" aria-label="Mostrar contraseña" id="show">${icon('Eye')}</button></span>`;
+}
+
+export function loginPage(token: string, error = '', notice = '') {
+  return signinPage('Ingreso', `<form method="post" action="/login">
           <h2 id="signin-title">Bienvenido de nuevo</h2>
           <p>Ingresa con tu cuenta corporativa.</p>
           ${notice ? `<p class="notice" role="status">${e(notice)}</p>` : ''}${error ? `<p role="alert">${e(error)}</p>` : ''}${csrf(token)}
           <label>Correo electrónico<input name="email" type="email" placeholder="nombre@empresa.com" required autocomplete="username" maxlength="254"></label>
-          <label>Contraseña<span class="password"><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña" maxlength="256"><button type="button" aria-label="Mostrar contraseña" id="show">${icon('Eye')}</button></span></label>
+          <label>Contraseña${passwordInput('current-password', 256)}</label>
           <button>Ingresar al CRM ${icon('ArrowRight')}</button>
           <a href="/olvide-clave">¿Olvidaste tu contraseña?</a>
           <a href="/registro">Solicitar acceso</a>
           <a href="/contacto">Contacto comercial</a>
-        </form>
-      </section>
-    </main>`,
-  );
+        </form>`);
 }
 export function forgotPasswordPage(token: string, sent = false, error = '') {
   return page(
@@ -134,7 +143,6 @@ export function plpHibernationPage() {
   </section>`;
 }
 
-const roles: Record<string, string> = { ADMIN: 'Administrador', SOPORTE: 'Soporte', CLIENTE: 'Cliente VIP' };
 export function authenticatedPage(
   title: string,
   user: User,
@@ -249,7 +257,7 @@ export function authenticatedPage(
       </div>
     </aside>
  <button class="shade" aria-label="Cerrar menú"></button>
- <div class="workspace${commercial ? ' commercial-page' : ''}"><header><button class="sidebar-control" id="unfold" type="button" aria-label="Expandir menú lateral" aria-controls="menu">${icon('PanelLeftOpen')}</button><button class="sidebar-control" id="toggle" type="button" aria-label="Abrir menú lateral" aria-expanded="false" aria-controls="menu">${icon('PanelLeftOpen')}</button>${path === '/dashboard' ? `<span class="co-breadcrumb-icon">${icon('LayoutDashboard')}</span>` : ''}<span>${e(breadcrumb)}</span> ${icon('ChevronRight')} <b>${e(title)}</b><button id="launch" aria-label="Buscar módulos" aria-haspopup="dialog">${icon('Search')}<span>Buscar módulos</span><kbd>Ctrl K</kbd></button><a class="bell" aria-label="Avisos pendientes: ${user.pendientes}" href="/tickets#avisos">${icon('Bell')}${user.pendientes ? '<b>' + user.pendientes + '</b>' : ''}</a><a class="account" href="/perfil"><i>${e(initials)}</i><div>${e(user.nombre)}<small>${!plpActive && client ? 'Cliente' : roles[user.rol]}</small></div>${icon('ChevronDown')}</a></header>
+ <div class="workspace${commercial ? ' commercial-page' : ''}"><header><button class="sidebar-control" id="unfold" type="button" aria-label="Expandir menú lateral" aria-controls="menu">${icon('PanelLeftOpen')}</button><button class="sidebar-control" id="toggle" type="button" aria-label="Abrir menú lateral" aria-expanded="false" aria-controls="menu">${icon('PanelLeftOpen')}</button>${path === '/dashboard' ? `<span class="co-breadcrumb-icon">${icon('LayoutDashboard')}</span>` : ''}<span>${e(breadcrumb)}</span> ${icon('ChevronRight')} <b>${e(title)}</b><button id="launch" aria-label="Buscar módulos" aria-haspopup="dialog">${icon('Search')}<span>Buscar módulos</span><kbd>Ctrl K</kbd></button><a class="bell" aria-label="Avisos pendientes: ${user.pendientes}" href="/tickets#avisos">${icon('Bell')}${user.pendientes ? '<b>' + user.pendientes + '</b>' : ''}</a><a class="account" href="/perfil"><i>${e(initials)}</i><div>${e(user.nombre)}<small>${client && plpActive ? 'Cliente VIP' : e(staffProfileLabel(user.rol, user.perfil_corporativo))}</small></div>${icon('ChevronDown')}</a></header>
  <main>${secondaryNav}${content}</main></div>
  <div id="toasts" aria-live="polite" aria-atomic="false">${initialToast}</div>
  <dialog id="detail-drawer" aria-labelledby="drawer-title"><div class="drawer-head"><div class="drawer-heading"><div class="drawer-title-row"><h2 id="drawer-title">Información</h2><span id="drawer-badge"></span></div><p id="drawer-sub"></p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar panel">${icon('X')}</button></div><div class="drawer-body" id="drawer-body"></div><div class="drawer-foot" id="drawer-foot"></div></dialog>
@@ -337,7 +345,7 @@ function pipelineBoard({
   </div>`;
 }
 
-export function accountPipeline(accounts: Record<string, unknown>[], canMove = false, token = '') {
+export function accountPipeline(accounts: Record<string, unknown>[], canMove = false, token = '', user?: User) {
   const byStatus = new Map(accountStatuses.map((status) => [status, [] as Record<string, unknown>[]]));
   const unclassified: Record<string, unknown>[] = [];
   for (const account of accounts) {
@@ -368,6 +376,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
       const name = String(row.Cuenta || row.Empresa);
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const segment = segmentLabels[String(row.Segmento)] ?? row.Segmento;
+      const manage = !user || canEditCommercialRecord(user, row._agente);
       const move = canMove ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
         Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta', 'Cambiar etapa') : '';
       return `<li class="pipeline-card" data-account-card
@@ -395,9 +404,9 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
         <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
           ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
           ${pipelineQuickLink('/portal/oportunidades?cliente=' + id, 'Ver oportunidades', 'Target')}
-          ${pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket')}
-          <a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
-            data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>
+          ${manage ? pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket') : ''}
+          ${manage ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
+            data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>` : ''}
         </div>
       </li>`;
     }).join('');
@@ -449,13 +458,14 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const probability = opportunityProbability(row.dias);
       const amount = Number(row.valor_estimado || 0);
-      return `<li class="pipeline-card" data-account-card data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
+      const editable = canEditCommercialRecord(user, row.asesor_id);
+      return `<li class="pipeline-card" data-account-card${editable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
-          <span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>
+          ${editable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
-          <a href="${edit}" title="${e(name)}">${e(name)}</a>
-          ${pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen')}
+          ${editable ? `<a href="${edit}" title="${e(name)}">${e(name)}</a>` : `<strong title="${e(name)}">${e(name)}</strong>`}
+          ${editable ? pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen') : ''}
         </div>
         <dl>
           ${pipelineCardField('id', 'Oportunidad', 'OPT-' + id)}
@@ -472,7 +482,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         </dl>
         <div class="pipeline-card-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
           ${account ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
-          ${pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad')}
+          ${editable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}
         </div>
       </li>`;
     }).join('');
@@ -492,7 +502,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <label>Desde<input type="date" name="desde" value="${e(filters.desde)}"></label>
         <label>Hasta<input type="date" name="hasta" value="${e(filters.hasta)}"></label>
         <label>Categoría<select name="categoria"><option value="">Todas</option>${verticalSegments.map((value) => choice(value, filters.categoria, segmentLabels[value] ?? value)).join('')}</select></label>
-        ${user.rol === 'ADMIN' ? `<label>Ejecutivo<select name="ejecutivo"><option value="">Todos</option>${executives.map((user) => choice(Number(user.id), filters.ejecutivo, user.nombre)).join('')}</select></label>` : ''}
+        ${canViewCommercialTeam(user) ? `<label>Ejecutivo<select name="ejecutivo"><option value="">Todos</option>${executives.map((user) => choice(Number(user.id), filters.ejecutivo, user.nombre)).join('')}</select></label>` : ''}
         <button type="submit" class="pipeline-tool">Aplicar</button>
       </form>
       ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
@@ -545,7 +555,7 @@ export function commercialDashboard(
     return `<span class="co-fit-value" style="--co-value-width:${width.toFixed(2)}"${width > 9 ? ' data-co-wide' : ''}>${e(text)}</span>`;
   };
   const { filters, opportunities, accounts, executives } = data;
-  const admin = user.rol === 'ADMIN';
+  const teamAccess = canViewCommercialTeam(user);
   const href = '/dashboard';
   const amount = (row: Record<string, unknown>) => Number(row.valor_estimado || 0);
   const sum = (rows: Record<string, unknown>[]) => rows.reduce((total, row) => total + amount(row), 0);
@@ -571,16 +581,16 @@ export function commercialDashboard(
   const reportLink = (key?: 'grupo' | 'estado', value?: string) => {
     const params = new URLSearchParams(filterParams);
     params.delete('ejecutivo');
-    if (admin && filters.ejecutivo) params.set('agente', String(filters.ejecutivo));
+    if (teamAccess && filters.ejecutivo) params.set('agente', String(filters.ejecutivo));
     if (key && value) params.set(key, value);
     return queryLink('/portal/oportunidades', params);
   };
   const accountFilters = new URLSearchParams();
   if (filters.categoria) accountFilters.set('segmento', filters.categoria);
-  if (admin && filters.ejecutivo) accountFilters.set('agente', String(filters.ejecutivo));
+  if (teamAccess && filters.ejecutivo) accountFilters.set('agente', String(filters.ejecutivo));
   const dashboardLink = (id: number) => {
     const params = new URLSearchParams(filterParams);
-    if (admin) params.set('ejecutivo', String(id));
+    if (teamAccess) params.set('ejecutivo', String(id));
     return queryLink('/dashboard', params);
   };
   const linkButton = (url: string, label: string) =>
@@ -611,11 +621,11 @@ export function commercialDashboard(
     <div class="co-heading-actions">
       <details class="co-filter-dropdown">
         <summary class="co-action"${filterParams.size ? ' data-filters-active aria-label="Filtrar. Hay filtros aplicados"' : ''}>${icon('SlidersHorizontal')}Filtrar</summary>
-        <form class="co-filters${admin ? '' : ' co-filters-staff'}" method="get" action="${href}">
+        <form class="co-filters${teamAccess ? '' : ' co-filters-staff'}" method="get" action="${href}">
           <label class="co-date"><span>Desde</span><input type="date" name="desde" value="${e(filters.desde)}"></label>
           <label class="co-date"><span>Hasta</span><input type="date" name="hasta" value="${e(filters.hasta)}"></label>
           <select id="bi-categoria" name="categoria" aria-label="Categoría"><option value="">Todas las categorías</option>${verticalSegments.map((value) => choices(value, filters.categoria, segmentLabels[value] ?? value)).join('')}</select>
-          ${admin ? `<select id="bi-ejecutivo" name="ejecutivo" aria-label="Ejecutivo"><option value="">Todos los ejecutivos</option>${executives.map((ex) => choices(Number(ex.id), filters.ejecutivo, ex.nombre)).join('')}</select>` : ''}
+          ${teamAccess ? `<select id="bi-ejecutivo" name="ejecutivo" aria-label="Ejecutivo"><option value="">Todos los ejecutivos</option>${executives.map((ex) => choices(Number(ex.id), filters.ejecutivo, ex.nombre)).join('')}</select>` : ''}
           <div class="co-filter-actions"><button type="submit" class="co-action co-primary">Aplicar ${icon('ArrowRight')}</button><a class="co-action co-reset" href="${href}" title="Limpiar filtros" aria-label="Limpiar filtros">${icon('RotateCcw')}</a></div>
         </form>
       </details>
@@ -628,7 +638,9 @@ export function commercialDashboard(
     const probabilityCode = probability?.code ?? String(row.probabilidad || '');
     const name = e(row.razon_social || 'Sin cuenta asociada');
     const account = row.cliente_id ? `<a href="/clientes/${Number(row.cliente_id)}">${name}</a>` : name;
-    return `<tr data-commercial-row data-probability="${e(probabilityCode)}"><td>${account}</td><td>${e(segmentLabels[String(row.categoria)] ?? (row.categoria || '—'))}</td><td>${e(row.lineas_solucion || '—')}</td><td>${e(row.fecha_creacion || '—')}</td><td><a href="/portal/oportunidades?editar=${Number(row.id)}">${e(opportunityStateLabel(String(row.estado)))}</a></td><td>${money(amount(row))}</td><td><span class="opportunity-probability probability-${e(probabilityCode.toLowerCase())}">${e(probability?.label ?? (probabilityCode || '—'))}</span></td></tr>`;
+    const status = e(opportunityStateLabel(String(row.estado)));
+    const stage = canEditCommercialRecord(user, row.asesor_id) ? `<a href="/portal/oportunidades?editar=${Number(row.id)}">${status}</a>` : status;
+    return `<tr data-commercial-row data-probability="${e(probabilityCode)}"><td>${account}</td><td>${e(segmentLabels[String(row.categoria)] ?? (row.categoria || '—'))}</td><td>${e(row.lineas_solucion || '—')}</td><td>${e(row.fecha_creacion || '—')}</td><td>${stage}</td><td>${money(amount(row))}</td><td><span class="opportunity-probability probability-${e(probabilityCode.toLowerCase())}">${e(probability?.label ?? (probabilityCode || '—'))}</span></td></tr>`;
   }).join('');
   const pipeline = `<article class="co-card">
     <header class="co-card-heading"><div><h2>Pipeline de oportunidades</h2><small>Hasta 12 oportunidades ordenadas por valor</small></div>${linkButton(reportLink(), 'Ver reporte')}</header>
@@ -696,7 +708,7 @@ export function commercialDashboard(
       <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
         <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
         <td>${money(amount(item))}</td><td>${item.closeDate ? `<time datetime="${item.closeDate}">${date(item.closeDate)}</time>` : 'Sin fecha'}<small${item.days !== null && item.days < 0 ? ' class="co-overdue"' : ''}>${item.days === null ? 'Define un cierre' : item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small></td>
-        <td>${linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar')}</td>
+        <td>${canEditCommercialRecord(user, item.asesor_id) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
       </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
       <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
     </div>`).join('')}
@@ -1047,22 +1059,23 @@ export function customerPage(
 ) {
   const admin = user.rol === 'ADMIN',
     staff = admin || user.rol === 'SOPORTE';
+  const manage = canEditCommercialRecord(user, c.agente_id);
   const plpActive = !isPlpHibernating();
   const cases = '/tickets?cliente=' + c.id;
   const agent =
-    admin && c.agente_id
+    canViewCommercialTeam(user) && c.agente_id
       ? `<a href="/portal/clientes?agente=${c.agente_id}">${e(c.agente)}</a>`
       : e(c.agente || 'Sin asignar');
-  const actions = staff
+  const actions = manage
     ? `<div class="row"><a class="btn" href="/portal/oportunidades?cliente=${c.id}&amp;nuevo=1">${icon('Plus')}Nueva oportunidad</a><a class="btn secondary" href="/tickets/nuevo?cliente=${c.id}">${icon('Ticket')}Crear ticket</a></div>`
-    : c.agente_id
+    : !staff && c.agente_id
       ? newTicket
       : '';
   const dossierBtn = (href: string, symbol: string, label: string) =>
     `<a class="icon-btn" href="${href}" title="${e(label)}" aria-label="${e(label)}">${icon(symbol)}</a>`;
   const dossierActions =
     (admin ? dossierBtn(`/portal/clientes?editar=${c.id}`, 'Pencil', 'Editar cuenta') : '') +
-    (staff && plpActive
+    (manage && plpActive
       ? dossierBtn(`/portal/clientes?ajuste=${c.id}`, 'SlidersHorizontal', admin ? 'Ajustar nivel VIP' : 'Solicitar cambio de nivel VIP')
       : '') +
     (admin && plpActive ? dossierBtn(`/portal/aprobaciones?cliente=${c.id}`, 'ListChecks', 'Aprobaciones') : '') +
@@ -1104,14 +1117,14 @@ export function customerPage(
     ct.cargo ? `<span class="pill">${e(ct.cargo)}</span>` : '—',
     e(ct.telefono || '—'),
     e(ct.correo || '—'),
-    ...(staff && token
+    ...(manage && token
       ? [
           `<div class="actions"><form method="post" action="/clientes/${c.id}/contactos">${csrf(token)}<input type="hidden" name="contact_id" value="${Number(ct.id)}"><button class="icon-btn danger" name="action" value="eliminar" title="Eliminar contacto" aria-label="Eliminar contacto" data-confirm="¿Eliminar a ${e(ct.nombre)} de los contactos asociados?" data-confirm-title="Eliminar contacto">${icon('Trash2')}</button></form></div>`,
         ]
       : []),
   ]);
   const addContactForm =
-    staff && token
+    manage && token
       ? `<details class="add-contact"><summary>+ Agregar contacto asociado</summary><form class="fields" method="post" action="/clientes/${c.id}/contactos">${csrf(token)}<div class="form-grid"><label>Nombre contacto<input name="nombre" required maxlength="150"></label><label>Teléfono<input name="telefono" type="tel" maxlength="50"></label><label>Correo asociado<input name="correo" type="email" maxlength="254"></label><label>Cargo del contacto<select name="cargo"><option value="">Seleccionar</option>${contactRoles.map((r) => `<option value="${r}">${e(r)}</option>`).join('')}</select></label></div><div class="row"><button name="action" value="guardar">${icon('Plus')}Guardar contacto</button></div></form></details>`
       : '';
   const oppCard = staff
@@ -1146,11 +1159,11 @@ export function customerPage(
  }</article>
  <article class="card"><h2>Detalles de la cuenta</h2><div class="crm-grid">${crmDetails.map(([k, v]) => `<div><small>${e(k)}</small><b>${v}</b></div>`).join('')}</div></article>
  <article class="card" id="contactos"><div class="row"><h2>Contactos asociados (${contacts.length})</h2></div>${table(
-   staff && token ? ['Nombre', 'Cargo', 'Teléfono', 'Correo', 'Acciones'] : ['Nombre', 'Cargo', 'Teléfono', 'Correo'],
+   manage && token ? ['Nombre', 'Cargo', 'Teléfono', 'Correo', 'Acciones'] : ['Nombre', 'Cargo', 'Teléfono', 'Correo'],
    contactRows,
  ).replace('id="no-results"', '')}${addContactForm}</article>
  ${oppCard}
- ${plpSection}`
+ ${manage || !staff ? plpSection : ''}`
   );
 }
 
@@ -1235,9 +1248,10 @@ export function records(
         .map((t) => `<span class="tag-pill">${e(t)}</span>`)
         .join('')}</div>`;
     if (admin && k === 'Rol' && raw) {
-      const label = raw === 'ADMIN' ? 'Administrador' : raw === 'SOPORTE' ? 'Agente' : String(raw);
+      const label = staffProfileLabel(raw, row._perfil);
       return `<a class="pill" href="/portal/usuarios?rol=${e(raw)}">${e(label)}</a>`;
     }
+    if (key === 'registros' && k === 'Perfil' && isCorporateProfile(raw)) return e(corporateProfiles[raw]);
     if (admin && (k === 'Agente' || k === 'Solicitante') && row._agente && raw)
       return `<a href="/portal/clientes?agente=${Number(row._agente)}">${value}</a>`;
     if (admin && k === 'Asesor' && row._agente && raw)
@@ -1353,7 +1367,7 @@ export function profile(user: User, token: string, error = '') {
   return (
     heading('Mi perfil') +
     `<div class="profile-grid">
- <form class="card fields" method="post" action="/perfil"><h2>Datos de la cuenta</h2>${csrf(token)}<label>Nombre<input name="nombre" required maxlength="${user.rol === 'CLIENTE' ? 180 : 100}" value="${e(user.nombre)}"></label><label>Teléfono<input name="telefono" type="tel" maxlength="50" value="${e(user.telefono ?? '')}"></label><label>NIT o cédula<input name="tax_id" maxlength="50" value="${e(user.tax_id ?? '')}"></label><label>Correo<input readonly value="${e(user.email)}"></label><label>Perfil<input readonly value="${roles[user.rol]}"></label><button name="action" value="datos">Guardar datos</button></form>
+ <form class="card fields" method="post" action="/perfil"><h2>Datos de la cuenta</h2>${csrf(token)}<label>Nombre<input name="nombre" required maxlength="${user.rol === 'CLIENTE' ? 180 : 100}" value="${e(user.nombre)}"></label><label>Teléfono<input name="telefono" type="tel" maxlength="50" value="${e(user.telefono ?? '')}"></label><label>NIT o cédula<input name="tax_id" maxlength="50" value="${e(user.tax_id ?? '')}"></label><label>Correo<input readonly value="${e(user.email)}"></label><label>Perfil<input readonly value="${e(staffProfileLabel(user.rol, user.perfil_corporativo))}"></label><button name="action" value="datos">Guardar datos</button></form>
  <form class="card fields" method="post" action="/perfil"><h2>Seguridad y contraseña</h2>${error ? `<p role="alert">${e(error)}</p>` : ''}${csrf(token)}<label>Contraseña actual<input name="actual" type="password" required autocomplete="current-password" maxlength="256"></label><label>Nueva contraseña · mínimo 8 caracteres con letras y números<input name="nueva" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><label>Confirmar nueva contraseña<input name="confirmar" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><button name="action" value="password">${icon('KeyRound')}Cambiar contraseña</button></form>
  </div>`
   );
