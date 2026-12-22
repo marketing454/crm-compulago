@@ -219,7 +219,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   const nav = cuentasHtml.match(/<nav class="crm-navigation"[^>]*>([\s\S]+?)<\/nav>/)[1];
   assert.deepEqual(
     [...nav.matchAll(/<a [^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
-    ['Dashboard', 'Metas comerciales', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil'],
+    ['Dashboard', 'Metas comerciales', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'B2B Store', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil'],
   );
   assert.match(nav, /data-tip="Cuentas" aria-current="page"/);
   assert.match(nav, /aria-expanded="true" aria-controls="sidebar-cuentas"/);

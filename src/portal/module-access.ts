@@ -16,6 +16,7 @@ export const profileModuleCatalog = [
   { key: 'oportunidades', label: 'Oportunidades', sections: [
     { key: 'oportunidades.listado', label: 'Listado de oportunidades' },
     { key: 'oportunidades.forecast', label: 'Forecast (Pipeline)' },
+    { key: 'oportunidades.b2b', label: 'B2B Store' },
   ] },
   { key: 'calendario', label: 'Calendario', sections: [
     { key: 'calendario.agenda', label: 'Agenda comercial' },
@@ -75,6 +76,9 @@ export function canVisitModulePath(user: ModuleAccess, url: string) {
     return canSeeAccounts(user);
   }
   if (path === '/portal/clientes' || path === '/portal/clientes/exportar') return canSeeSection(user, 'cuentas.listado');
+  if (path === '/app/oportunidades/b2b-store' || path.startsWith('/app/oportunidades/b2b-store/')) {
+    return (user.rol === 'ADMIN' || user.rol === 'SOPORTE') && canSeeSection(user, 'oportunidades.b2b');
+  }
   if (path === '/app/oportunidades' || path === '/app/oportunidades/forecast' || path.startsWith('/app/oportunidades/forecast/')) {
     return canSeeSection(user, 'oportunidades.forecast');
   }

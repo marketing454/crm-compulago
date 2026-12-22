@@ -12,7 +12,7 @@ import { accountDocument, invalidAccountDocumentFields, validContactPhone } from
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount, validOpportunityDate } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin, type ManagedCorporateProfile } from './corporate-profiles';
+import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
 
 export interface User extends RowDataPacket {
@@ -438,10 +438,11 @@ export class PortalStore implements OnApplicationShutdown {
     }
 
     const [opportunity] = await this.query(
-      "SELECT razon_social nombre, contacto, telefono, correo, nit_cc FROM oportunidades WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit_cc,'.',''),' ',''),'-',1)=?" +
-        (team ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') +
+      "SELECT razon_social nombre, contacto, telefono, correo, nit_cc FROM oportunidades o WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit_cc,'.',''),' ',''),'-',1)=?" +
+        ' AND ' + executiveOpportunitySql +
+        (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') +
         (isCommercialExecutive(user)
-          ? ' AND EXISTS (SELECT 1 FROM usuarios c WHERE c.id=oportunidades.cliente_id AND c.cuenta_creada_por=oportunidades.creada_por)'
+          ? ' AND EXISTS (SELECT 1 FROM usuarios c WHERE c.id=o.cliente_id AND c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user) + ')'
           : '') + ' ORDER BY actualizado_en DESC,id DESC LIMIT 1',
       team ? [document] : [document, user.id],
     );
@@ -622,12 +623,35 @@ export class PortalStore implements OnApplicationShutdown {
     return [...new Map([...level, ...individual].map((benefit) => [benefit.id, benefit])).values()];
   }
 
+  pendingStoreOpportunities() {
+    return this.query<RowDataPacket>(
+      `SELECT o.id, o.razon_social, o.nit_cc, o.tienda, o.asesor_nombre, o.lineas_solucion, o.valor_estimado,
+        DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion
+       FROM oportunidades o WHERE ${pendingStoreOpportunitySql} ORDER BY o.id DESC`,
+    );
+  }
+
+  claimStoreOpportunity(user: User, id: number, ip: string) {
+    return this.transaction(async (db) => {
+      const [updated] = await db.execute<ResultSetHeader>(
+        `UPDATE oportunidades o SET asesor_id=?,estado=CASE WHEN estado='NUEVA' THEN 'ES' ELSE estado END
+         WHERE o.id=? AND ${pendingStoreOpportunitySql}`,
+        [user.id, id],
+      );
+      if (!updated.affectedRows) return false;
+      await db.execute('INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'OPORTUNIDAD_B2B_TOMAR', `Oportunidad #${id} · asignación B2B Store`, ip]);
+      return true;
+    });
+  }
+
   moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string, form: Record<string, unknown> = {}) {
     return this.transaction(async (db) => {
       const team = canViewCommercialTeam(user);
       const [[record]] = await db.execute<RowDataPacket[]>(
-        "SELECT estado,orden_compra,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades WHERE id=?" +
-          (team ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') + ' FOR UPDATE',
+        "SELECT estado,orden_compra,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades o WHERE id=?" +
+          ' AND ' + executiveOpportunitySql +
+          (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') + ' FOR UPDATE',
         team ? [id] : [id, user.id],
       );
       if (!record) return 'missing';
@@ -688,10 +712,10 @@ export class PortalStore implements OnApplicationShutdown {
     const includeTeamGoal = !restricted && !execId && canSeeOpportunities(user);
     const account = commercialOpportunityAccount(user);
 
-    const opWhere: string[] = [];
+    const opWhere = [executiveOpportunitySql];
     const opArgs: (number | string)[] = [];
     if (execId) {
-      opWhere.push('o.' + commercialOpportunityOwnerColumn(user) + '=?');
+      opWhere.push(commercialOpportunityOwnerSql(user) + '=?');
       opArgs.push(execId);
     }
     if (filters.desde) {

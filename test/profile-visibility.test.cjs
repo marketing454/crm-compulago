@@ -27,7 +27,8 @@ test('la administración de perfiles se reserva al SuperAdmin y permite revisar 
 test('la visibilidad filtra módulos y submenús y cubre las rutas de lectura y guardado', () => {
   const user = executive(['cuentas.listado', 'oportunidades', 'calendario.agenda', 'soporte.tickets', 'configuracion']);
   for (const href of ['/portal/clientes', '/portal/%63lientes/exportar', '/app/oportunidades/forecast/mover',
-    '/portal/oportunidades?editar=2', '/app/cuentas/estado/oportunidades', '/app/calendario', '/tickets/nuevo', '/perfil']) {
+    '/app/oportunidades/b2b-store', '/app/oportunidades/b2b-store/tomar', '/portal/oportunidades?editar=2',
+    '/app/cuentas/estado/oportunidades', '/app/calendario', '/tickets/nuevo', '/perfil']) {
     assert.equal(canVisitModulePath(user, href), false, href);
   }
   for (const href of ['/app/cuentas/estado', '/clientes/3', '/portal/clientes/alta-rapida',
@@ -48,6 +49,9 @@ test('la visibilidad filtra módulos y submenús y cubre las rutas de lectura y 
   assert.doesNotThrow(() => authenticatedPage('Inicio', allHidden, 'test', '', '/inicio'));
   assert.equal(canVisitModulePath(executive(['cuentas']), '/tickets'), true);
   assert.equal(canVisitModulePath(executive(['cuentas']), '/tickets/nuevo'), false);
+  assert.equal(canVisitModulePath(executive(['oportunidades.b2b']), '/app/oportunidades/b2b-store/tomar'), false);
+  assert.equal(canVisitModulePath(executive([]), '/app/oportunidades/b2b-store/tomar'), true);
+  assert.equal(canVisitModulePath({ rol: 'CLIENTE' }, '/app/oportunidades/b2b-store'), false);
 });
 
 test('el tablero omite datos y paneles comerciales de un módulo deshabilitado', async () => {

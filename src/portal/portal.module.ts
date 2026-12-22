@@ -26,11 +26,12 @@ import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
 import { crmEnv } from '../runtime-config';
-import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerColumn, isCommercialExecutive, isManagedCorporateProfile, isSuperAdmin, managedCorporateProfiles, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerSql, isB2BStoreExecutive, isCommercialExecutive, isManagedCorporateProfile, isSuperAdmin, managedCorporateProfiles, superAdminApproval } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, profileModuleKeys } from './module-access';
 import {
   authenticatedPage,
   accountPipeline,
+  b2bStoreOpportunities,
   benefitList,
   comingSoonPage,
   commercialDashboard,
@@ -146,6 +147,9 @@ const toastMessages: Record<string, { text: string; tone: 'ok' | 'info' | 'warn'
   cuenta_creada: { text: 'Cuenta creada correctamente.', tone: 'ok' },
   permisos_perfil: { text: 'Permisos del perfil actualizados.', tone: 'ok' },
   meta_comercial: { text: 'Meta comercial actualizada.', tone: 'ok' },
+  b2b_pendiente: { text: 'Oportunidad enviada a B2B Store para asignación.', tone: 'ok' },
+  b2b_tomada: { text: 'La oportunidad ya está en tu cartera ejecutiva.', tone: 'ok' },
+  b2b_no_disponible: { text: 'La oportunidad ya no está disponible para asignación.', tone: 'warn' },
   eliminado: { text: 'Registro eliminado.', tone: 'warn' },
   cuentas_borradas: { text: 'Se borró la selección de cuentas.', tone: 'warn' },
   aprobado: { text: 'Solicitud aprobada correctamente.', tone: 'ok' },
@@ -522,6 +526,12 @@ class PortalController {
     }
     try {
       const id = await this.store.change(user, 'oportunidades', { ...form, id: '0', action: 'guardar' }, request.ip);
+      if (isB2BStoreExecutive(user)) {
+        return reply.code(201).send({
+          id, pendingAssignment: true,
+          path: canVisitModulePath(user, '/app/oportunidades/b2b-store') ? '/app/oportunidades/b2b-store' : undefined,
+        });
+      }
       return reply.code(201).send({ id });
     } catch (error) {
       if (error instanceof OperationError) return reply.code(422).send({ message: error.message });
@@ -619,11 +629,44 @@ class PortalController {
       return reply.redirect('/app/cuentas/estado?toast=guardado', HttpStatus.SEE_OTHER);
     }
     if (typeof result === 'object') {
+      if (isB2BStoreExecutive(user)) {
+        return reply.code(HttpStatus.OK).send({
+          status, id: result.opportunityId, pendingAssignment: true,
+          path: canVisitModulePath(user, '/app/oportunidades/b2b-store') ? '/app/oportunidades/b2b-store' : undefined,
+        });
+      }
       const path = canVisitModulePath(user, '/portal/oportunidades')
         ? '/portal/oportunidades?editar=' + result.opportunityId : '/app/oportunidades/forecast';
       return reply.code(HttpStatus.OK).send({ status, id: result.opportunityId, path });
     }
     return reply.code(HttpStatus.OK).send({ status });
+  }
+
+  @Get('/app/oportunidades/b2b-store')
+  async storeOpportunityQueue(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    const rows = await this.store.pendingStoreOpportunities();
+    return this.render(reply, request, user, 'B2B Store', b2bStoreOpportunities(rows, user, token(request)));
+  }
+
+  @Post('/app/oportunidades/b2b-store/tomar')
+  async claimStoreOpportunity(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    if (!user || !checkToken(request, form?.csrf)) return reply.code(403).send();
+    const id = typeof form?.id === 'string' ? positiveInt(form.id) : undefined;
+    if (!id) return reply.code(400).send();
+    const queue = '/app/oportunidades/b2b-store';
+    if (!await this.store.claimStoreOpportunity(user, id, request.ip)) {
+      return reply.redirect(queue + '?toast=b2b_no_disponible', HttpStatus.SEE_OTHER);
+    }
+    const path = canVisitModulePath(user, '/portal/oportunidades') ? '/portal/oportunidades'
+      : canVisitModulePath(user, '/app/oportunidades/forecast') ? '/app/oportunidades/forecast' : queue;
+    return reply.redirect(path + '?toast=b2b_tomada', HttpStatus.SEE_OTHER);
   }
 
   @Get(['/app/oportunidades', '/app/oportunidades/forecast'])
@@ -721,7 +764,7 @@ class PortalController {
       user.rol !== 'CLIENTE' && canSeeOpportunities(user)
         ? this.store.query(
             'SELECT o.id,o.fecha_cierre,o.lineas_solucion,o.estado,u.nombre asesor FROM oportunidades o JOIN usuarios u ON u.id=o.asesor_id WHERE o.cliente_id=?' +
-              (team ? '' : ' AND o.' + commercialOpportunityOwnerColumn(user) + '=?') + ' ORDER BY o.id DESC LIMIT 5',
+              (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') + ' ORDER BY o.id DESC LIMIT 5',
             team ? [customer.id] : [customer.id, user.id],
           )
         : [],
@@ -1200,6 +1243,10 @@ class PortalController {
         form,
         request.ip,
       );
+      if (key === 'oportunidades' && user && isB2BStoreExecutive(user) && form.action === 'guardar' && !Number(form.id)) {
+        const path = canVisitModulePath(user, '/app/oportunidades/b2b-store') ? '/app/oportunidades/b2b-store' : '/portal/oportunidades';
+        return reply.redirect(path + '?toast=b2b_pendiente', HttpStatus.SEE_OTHER);
+      }
       const toast = actionToast(form.action, form.id);
       return reply.redirect(
         key

@@ -4901,6 +4901,31 @@ tr.row-item {
 .opportunities-table th {
   white-space: nowrap;
 }
+.b2b-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  background: #fff0d5;
+  color: #784800;
+  white-space: nowrap;
+}
+.b2b-pending::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b66800;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .b2b-pending::before {
+    animation: b2b-pending-pulse 1.6s ease-out 3;
+  }
+}
+@keyframes b2b-pending-pulse {
+  0% { box-shadow: 0 0 0 0 #b6680066; }
+  75%, 100% { box-shadow: 0 0 0 6px #b6680000; }
+}
 .opportunity-id {
   min-width: 0;
   min-height: 32px;

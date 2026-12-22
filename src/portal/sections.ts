@@ -1,6 +1,6 @@
 import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
 import { canVisitModulePath } from './module-access';
 import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
@@ -68,6 +68,14 @@ export const moduleGroups: ModuleGroup[] = [
         icon: 'TrendingUp',
         href: '/app/oportunidades/forecast',
         description: 'Proyección de ventas por prioridad, plazo y período fiscal.',
+        sidebar: true,
+      },
+      {
+        slug: 'b2b-store',
+        label: 'B2B Store',
+        icon: 'Store',
+        href: '/app/oportunidades/b2b-store',
+        description: 'Oportunidades de tienda pendientes de asignación.',
         sidebar: true,
       },
     ],
@@ -246,11 +254,11 @@ export interface SectionFilter {
 }
 
 export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_corporativo'>, filter: SectionFilter) {
-  const where: string[] = [];
+  const where = [executiveOpportunitySql];
   const params: (number | string)[] = [];
   const advisor = canViewCommercialTeam(user) ? filter.agente : user.id;
   for (const [column, value] of [
-    ['o.' + commercialOpportunityOwnerColumn(user) + '=?', advisor],
+    [commercialOpportunityOwnerSql(user) + '=?', advisor],
     ['o.cliente_id=?', filter.cliente],
     ['o.estado=?', filter.estado],
     [opportunityCreatedDay + '>=?', filter.desde],
@@ -277,10 +285,11 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_cor
 export function commercialOpportunityAccount(user: Pick<User, 'rol' | 'perfil_corporativo'>) {
   const personal = isCommercialExecutive(user);
   return {
-    join: 'LEFT JOIN usuarios c ON c.id=o.cliente_id' + (personal ? ' AND c.cuenta_creada_por=o.creada_por' : ''),
-    name: personal ? "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,'Cuenta fuera de tu cartera')"
+    join: 'LEFT JOIN usuarios c ON c.id=o.cliente_id' + (personal ? ' AND c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user) : ''),
+    name: personal ? "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN o.razon_social ELSE 'Cuenta fuera de tu cartera' END)"
       : "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social)",
-    nit: personal ? 'c.tax_id' : "COALESCE(c.tax_id,NULLIF(o.nit_cc,''))",
+    nit: personal ? "COALESCE(c.tax_id,CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN NULLIF(o.nit_cc,'') END)"
+      : "COALESCE(c.tax_id,NULLIF(o.nit_cc,''))",
   };
 }
 
@@ -338,7 +347,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
       title: 'Oportunidades',
       icon: 'Target',
       sql:
-        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,o.creada_por _autor,${opportunityAge} _dias,o.id ID,
+        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,o.creada_por _autor,o.tienda _tienda,${opportunityAge} _dias,o.id ID,
           ${account.nit} NIT,${account.name} Cuenta,
           o.valor_estimado Valor,DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') \`Fecha de creación\`,
           o.estado Estado,o.lineas_solucion Soluciones,o.descripcion Descripción,o.fecha_cierre \`Fecha estimada de cierre\`,

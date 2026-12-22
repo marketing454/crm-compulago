@@ -956,12 +956,20 @@ function connectPipelineOpportunity(board, dialog) {
         error.hidden = false;
         return;
       }
-      const link = document.createElement('a');
-      link.href = move ? result.path : '/portal/oportunidades?editar=' + result.id;
-      link.textContent = result.path === '/app/oportunidades/forecast' ? 'Ver embudo de oportunidades' : 'Ver oportunidad';
+      const path = result.path ?? (result.pendingAssignment ? undefined : '/portal/oportunidades?editar=' + result.id);
+      const message = result.pendingAssignment
+        ? (move ? 'Cuenta movida a Forecast y oportunidad enviada a B2B Store.' : 'Oportunidad enviada a B2B Store para asignación.')
+        : (move ? 'Oportunidad creada y cuenta movida a Forecast.' : 'Oportunidad creada.');
       move?.onCreated();
       feedback.classList.remove('is-error');
-      feedback.replaceChildren(move ? 'Oportunidad creada y cuenta movida a Forecast. ' : 'Oportunidad creada. ', link);
+      feedback.textContent = message;
+      if (path) {
+        const link = document.createElement('a');
+        link.href = path;
+        link.textContent = result.pendingAssignment ? 'Ver B2B Store'
+          : path === '/app/oportunidades/forecast' ? 'Ver embudo de oportunidades' : 'Ver oportunidad';
+        feedback.append(' ', link);
+      }
       dialog.close();
     } catch {
       error.textContent = fallback;

@@ -7,6 +7,7 @@ const { PortalStore } = require('../dist/portal/portal.store');
 const { accountPipeline, commercialDashboard, forecastPipeline } = require('../dist/portal/portal.views');
 const { sections } = require('../dist/portal/sections');
 const { ticketScope } = require('../dist/portal/ticket-actions');
+const { executiveOpportunitySql, commercialOpportunityOwnerSql } = require('../dist/portal/corporate-profiles');
 
 const leaders = ['JEFE', 'LIDER_CORPORATIVO'];
 const executives = ['EJECUTIVO_CORP', 'EJECUTIVO_B2B_STORE'];
@@ -122,7 +123,7 @@ test('los movimientos conservan el alcance por autor y validan Apertura en el se
     assert.deepEqual(account.params, team ? [30] : [30, user.id]);
     assert.deepEqual(opportunity.params, team ? [30] : [30, user.id]);
     assert.equal(account.sql.includes('AND cuenta_creada_por=?'), !team);
-    assert.equal(opportunity.sql.includes('AND creada_por=?'), !team);
+    assert.equal(opportunity.sql.includes('AND ' + commercialOpportunityOwnerSql(user) + '=?'), !team);
   }
 });
 
@@ -215,9 +216,40 @@ test('el guardado registra el autor y controla la cuenta asociada desde el servi
     writes.length = 0;
     await operate(db, user, 'oportunidades', { ...opportunityForm, creada_por: '99' }, '127.0.0.1');
     assert.match(writes[0].sql, /asesor_id,creada_por/);
-    assert.deepEqual(writes[0].params.slice(-2), [user.id, user.id]);
+    const b2bStore = role === 'EJECUTIVO_B2B_STORE';
+    assert.deepEqual(writes[0].params.slice(-4), [b2bStore ? null : user.id, user.id, b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null]);
   }
   await assert.rejects(operate(db, { id: 10, rol: 'CLIENTE' }, 'clientes', accountForm, '127.0.0.1'), /No tienes permiso/);
+});
+
+test('solo se pueden tomar oportunidades de tienda sin asesor y la autoría se conserva', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const creator = profile('EJECUTIVO_B2B_STORE');
+  const taker = { ...profile('EJECUTIVO_CORP'), id: 8 };
+  const row = { id: 41, asesor_id: null, creada_por: creator.id, tienda: 'B2B Store', estado: 'NUEVA' };
+  const events = [];
+  store.transaction = async (work) => work({ execute: async (sql, args) => {
+    if (sql.startsWith('UPDATE oportunidades')) {
+      assert.match(sql, /SET asesor_id=\?,estado=CASE WHEN estado='NUEVA' THEN 'ES'/);
+      assert.match(sql, /WHERE o.id=\? AND o.asesor_id IS NULL AND NULLIF\(o.tienda,''\) IS NOT NULL/);
+      const [advisor, id] = args;
+      if (id !== row.id || row.asesor_id !== null || !row.tienda) return [{ affectedRows: 0 }];
+      row.asesor_id = advisor;
+      row.estado = 'ES';
+      return [{ affectedRows: 1 }];
+    }
+    events.push(args);
+    return [{}];
+  } });
+  assert.equal(await store.claimStoreOpportunity(taker, 40, '127.0.0.1'), false);
+  assert.equal(await store.claimStoreOpportunity(taker, 41, '127.0.0.1'), true);
+  assert.equal(await store.claimStoreOpportunity(creator, 41, '127.0.0.1'), false);
+  assert.deepEqual([row.asesor_id, row.creada_por, row.estado], [taker.id, creator.id, 'ES']);
+  assert.equal(events.length, 1);
+  assert.equal(events[0][1], 'OPORTUNIDAD_B2B_TOMAR');
+  const { canEditCommercialOpportunity } = require('../dist/portal/corporate-profiles');
+  assert.equal(canEditCommercialOpportunity(taker, row.asesor_id, row.creada_por, row.tienda), true);
+  assert.equal(canEditCommercialOpportunity(creator, row.asesor_id, row.creada_por, row.tienda), false);
 });
 
 test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecutivos', async () => {
@@ -229,7 +261,8 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
     assert.deepEqual(ticketScope(user).args, [user.id, user.id, user.id]);
     assert.match(lists.clientes.sql, /WHERE rol='CLIENTE' AND cuenta_creada_por=\?/);
     assert.deepEqual(lists.clientes.params, [user.id]);
-    assert.match(lists.oportunidades.sql, /c.cuenta_creada_por=o.creada_por WHERE o.creada_por=\?/);
+    assert.ok(lists.oportunidades.sql.includes('c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user)));
+    assert.ok(lists.oportunidades.sql.includes('WHERE ' + executiveOpportunitySql + ' AND ' + commercialOpportunityOwnerSql(user) + '=?'));
     assert.deepEqual(lists.oportunidades.params, [user.id]);
 
     const queries = [];
@@ -252,7 +285,7 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
 
     queries.length = 0;
     const summary = await store.commercialSummary(user, { ejecutivo: 99 });
-    assert.match(queries[0].sql, /WHERE o.creada_por=\?/);
+    assert.ok(queries[0].sql.includes('WHERE ' + executiveOpportunitySql + ' AND ' + commercialOpportunityOwnerSql(user) + '=?'));
     assert.match(queries[1].sql, /WHERE rol='CLIENTE' AND cuenta_creada_por=\?/);
     assert.match(queries[2].sql, /AND u.id=\?/);
     assert.doesNotMatch(queries[2].sql, /meta_equipo/);

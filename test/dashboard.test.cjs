@@ -136,6 +136,7 @@ test('la cola escapa cuentas y la nueva hoja de estilos solo se carga en el tabl
 test('el embudo de forecast incluye seis etapas y conserva las oportunidades históricas', () => {
   const { forecastPipeline } = require('../dist/portal/portal.views');
   const { opportunityListScope } = require('../dist/portal/sections');
+  const { executiveOpportunitySql } = require('../dist/portal/corporate-profiles');
   const user = { id: 3, rol: 'SOPORTE' };
   const html = forecastPipeline(user, {
     filters: { desde: '2026-01-01', categoria: 'SALUD' },
@@ -158,17 +159,18 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   assert.match(billing, /name="numero_factura" required maxlength="80"/);
   assert.match(html, /\/portal\/oportunidades\?desde=2026-01-01&amp;categoria=SALUD&amp;etapa=PERDIDA/);
   assert.deepEqual(opportunityListScope(user, { etapa: 'PERDIDA' }), {
-    where: 'WHERE o.asesor_id=? AND o.estado IN (?,?)', params: [3, 'PERDIDA', 'ABANDONADA'],
+    where: 'WHERE ' + executiveOpportunitySql + ' AND o.asesor_id=? AND o.estado IN (?,?)', params: [3, 'PERDIDA', 'ABANDONADA'],
   });
 });
 
 test('Jefe y Líder pueden mover oportunidades de todo el equipo desde el forecast', () => {
   const { forecastPipeline } = require('../dist/portal/portal.views');
   const { opportunityListScope } = require('../dist/portal/sections');
+  const { executiveOpportunitySql } = require('../dist/portal/corporate-profiles');
   for (const perfil_corporativo of ['JEFE', 'LIDER_CORPORATIVO']) {
     const user = { id: 3, rol: 'SOPORTE', perfil_corporativo };
-    assert.deepEqual(opportunityListScope(user, {}), { where: '', params: [] });
-    assert.deepEqual(opportunityListScope(user, { agente: 4 }), { where: 'WHERE o.asesor_id=?', params: [4] });
+    assert.deepEqual(opportunityListScope(user, {}), { where: 'WHERE ' + executiveOpportunitySql, params: [] });
+    assert.deepEqual(opportunityListScope(user, { agente: 4 }), { where: 'WHERE ' + executiveOpportunitySql + ' AND o.asesor_id=?', params: [4] });
     const html = forecastPipeline(user, {
       filters: {}, executives: [],
       opportunities: [

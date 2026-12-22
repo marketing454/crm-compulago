@@ -2,7 +2,7 @@ import { accountDocument } from './accounts';
 import { escapeHtml as e, icon, labeledCheckbox, money, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
-import { canCreateCommercialAccount, canEditCommercialRecord, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialOpportunity, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, corporateProfiles, executiveOpportunitySql, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -413,13 +413,9 @@ export async function modulePage(
     admin && key === 'oportunidades'
       ? `<a class="btn secondary" href="/portal/${key}/exportar${scope ? '?' + scope : ''}">${icon('Download')}Exportar CSV</a>`
       : '';
-  const publicBtn =
-    key === 'oportunidades'
-      ? `<a class="btn secondary" href="/reporte-de-cuenta" target="_blank" rel="noopener">${icon('ArrowUpRight')}Formulario público</a>`
-      : '';
   const tools =
-    create || exportBtn || publicBtn
-      ? `<div class="row">${publicBtn}${exportBtn}${create ? `<a class="btn" href="?${prefix}nuevo=1">${icon('Plus')}${create}</a>` : ''}</div>`
+    create || exportBtn
+      ? `<div class="row">${exportBtn}${create ? `<a class="btn" href="?${prefix}nuevo=1">${icon('Plus')}${create}</a>` : ''}</div>`
       : '';
   const iconLink = (href: string, symbol: string, label: string, cls = '') =>
     `<a class="icon-btn ${cls}" href="${href}" title="${e(label)}" aria-label="${e(label)}">${icon(symbol)}</a>`;
@@ -473,7 +469,7 @@ export async function modulePage(
       if (key === 'aprobaciones' || row.Estado === 'PENDIENTE') items.push(modeLink('Pencil', 'Editar', id));
       items.push(deleteBtn(id, 'esta solicitud'));
     } else if (key === 'oportunidades' && staff) {
-      if (canEditCommercialRecord(user, row._agente, row._autor)) {
+      if (canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda)) {
         if (accountsVisible) items.push(modeLink('Pencil', 'Editar oportunidad', id));
         items.push(deleteBtn(id, 'esta oportunidad'));
       }
@@ -490,7 +486,7 @@ export async function modulePage(
     row &&
     actions(row) &&
     ((key === 'clientes' && ((plpActive && query.ajuste) || admin)) ||
-      (key === 'oportunidades' && accountsVisible && canEditCommercialRecord(user, row._agente, row._autor)) ||
+      (key === 'oportunidades' && accountsVisible && canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda)) ||
       (key === 'registros' && admin && row.Estado === 'PENDIENTE') ||
       (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
   const adding = create && query.nuevo === '1' && !id;
@@ -667,11 +663,11 @@ export async function modulePage(
   if (key === 'oportunidades') {
     const [op] = id
       ? await store.query(
-          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,
+          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,o.tienda,o.razon_social,
             DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,
             DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,
             DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') creado,${opportunityAge} dias
-            FROM oportunidades o WHERE o.id=?${admin ? '' : ' AND o.' + commercialOpportunityOwnerColumn(user) + '=?'}`,
+            FROM oportunidades o WHERE o.id=? AND ${executiveOpportunitySql}${admin ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?'}`,
           admin ? [id] : [id, user.id],
         )
       : [];
@@ -683,9 +679,11 @@ export async function modulePage(
       team ? [] : [user.id],
     );
     const accountId = Number(attempt ? attempt.data.cliente_id : op?.cliente_id ?? query.cliente);
-    const picker = `<div class="opportunity-account-picker" data-opportunity-account>
-      <label data-account-select-label>Cuenta asociada<select name="cliente_id" required>
-        <option value="">Seleccionar cuenta</option>${accounts.map((account) =>
+    const preserveStoreAccount = Boolean(op?.tienda);
+    const storeAccountSelected = preserveStoreAccount && !accounts.some((account) => Number(account.id) === accountId);
+    const picker = `<div class="opportunity-account-picker"${storeAccountSelected ? '' : ' data-opportunity-account'}>
+      <label${storeAccountSelected ? '' : ' data-account-select-label'}>Cuenta asociada<select name="cliente_id"${storeAccountSelected ? '' : ' required'}>
+        <option value="">${storeAccountSelected ? e(op?.razon_social) : 'Seleccionar cuenta'}</option>${accounts.map((account) =>
           `<option value="${Number(account.id)}" data-name="${e(account.nombre)}" data-nit="${e(account.tax_id)}"${accountId === Number(account.id) ? ' selected' : ''}>${e(account.nombre)}${account.tax_id ? ' · ' + e(account.tax_id) : ''}</option>`,
         ).join('')}
       </select></label>

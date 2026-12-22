@@ -43,6 +43,10 @@ export function isCommercialExecutive(user: StaffAccess) {
     (user.perfil_corporativo === 'EJECUTIVO_CORP' || user.perfil_corporativo === 'EJECUTIVO_B2B_STORE');
 }
 
+export function isB2BStoreExecutive(user: StaffAccess) {
+  return user.rol === 'SOPORTE' && user.perfil_corporativo === 'EJECUTIVO_B2B_STORE';
+}
+
 export function canCreateCommercialAccount(user: StaffAccess) {
   return canViewCommercialTeam(user) || isCommercialExecutive(user);
 }
@@ -51,8 +55,21 @@ export function commercialAccountOwnerColumn(user: StaffAccess) {
   return isCommercialExecutive(user) ? 'cuenta_creada_por' : 'agente_id';
 }
 
-export function commercialOpportunityOwnerColumn(user: StaffAccess) {
-  return isCommercialExecutive(user) ? 'creada_por' : 'asesor_id';
+export const pendingStoreOpportunitySql = "o.asesor_id IS NULL AND NULLIF(o.tienda,'') IS NOT NULL";
+export const executiveOpportunitySql = `NOT (${pendingStoreOpportunitySql})`;
+
+export function commercialOpportunityOwnerSql(user: StaffAccess) {
+  return isCommercialExecutive(user)
+    ? "CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN o.asesor_id ELSE o.creada_por END"
+    : 'o.asesor_id';
+}
+
+export function commercialOpportunityOwnerId(user: StaffAccess, advisor: unknown, creator: unknown, store: unknown) {
+  return isCommercialExecutive(user) && !store ? creator : advisor;
+}
+
+export function canEditCommercialOpportunity(user: StaffAccess & { id: number }, advisor: unknown, creator: unknown, store: unknown) {
+  return canEditCommercialRecord(user, advisor, store ? advisor : creator);
 }
 
 export function canEditCommercialRecord(user: StaffAccess & { id: number }, ownerId: unknown, creatorId?: unknown) {

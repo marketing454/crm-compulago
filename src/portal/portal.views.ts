@@ -1,7 +1,7 @@
 import { commercialPriorities } from './commercial-priorities';
 import { icons } from 'lucide';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCommercialExecutive, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerId, corporateProfiles, isB2BStoreExecutive, isCommercialExecutive, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
 import { User, Ticket, Benefit, PortalStore } from './portal.store';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath } from './module-access';
 import {
@@ -488,7 +488,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const probability = opportunityProbability(row.dias);
       const amount = Number(row.valor_estimado || 0);
-      const editable = canEditCommercialRecord(user, row.asesor_id, row.creada_por);
+      const editable = canEditCommercialOpportunity(user, row.asesor_id, row.creada_por, row.tienda);
       const movable = canViewCommercialTeam(user) || editable;
       const canOpenEditor = editable && canList && canOpenAccounts;
       return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
@@ -623,7 +623,7 @@ export function commercialDashboard(
   const teamAccess = canViewCommercialTeam(user);
   const personal = isCommercialExecutive(user);
   const accountOwner = commercialAccountOwnerColumn(user);
-  const opportunityOwner = commercialOpportunityOwnerColumn(user);
+  const opportunityOwner = (row: Record<string, unknown>) => commercialOpportunityOwnerId(user, row.asesor_id, row.creada_por, row.tienda);
   const href = '/dashboard';
   const amount = (row: Record<string, unknown>) => Number(row.valor_estimado || 0);
   const sum = (rows: Record<string, unknown>[]) => rows.reduce((total, row) => total + amount(row), 0);
@@ -716,7 +716,7 @@ export function commercialDashboard(
     const name = e(row.razon_social || 'Sin cuenta asociada');
     const account = accountsVisible && row.cliente_id ? `<a href="/clientes/${Number(row.cliente_id)}">${name}</a>` : name;
     const status = e(opportunityStateLabel(String(row.estado)));
-    const stage = canOpenOpportunity && canEditCommercialRecord(user, row.asesor_id, row.creada_por) ? `<a href="/portal/oportunidades?editar=${Number(row.id)}">${status}</a>` : status;
+    const stage = canOpenOpportunity && canEditCommercialOpportunity(user, row.asesor_id, row.creada_por, row.tienda) ? `<a href="/portal/oportunidades?editar=${Number(row.id)}">${status}</a>` : status;
     return `<tr data-commercial-row data-probability="${e(probabilityCode)}"><td>${account}</td><td>${e(segmentLabels[String(row.categoria)] ?? (row.categoria || '—'))}</td><td>${e(row.lineas_solucion || '—')}</td><td>${e(row.fecha_creacion || '—')}</td><td>${stage}</td><td>${money(amount(row))}</td><td><span class="opportunity-probability probability-${e(probabilityCode.toLowerCase())}">${e(probability?.label ?? (probabilityCode || '—'))}</span></td></tr>`;
   }).join('');
   const pipeline = `<article class="co-card">
@@ -734,7 +734,7 @@ export function commercialDashboard(
   const assigned = new Set(scopedExecutives.map((executive) => Number(executive.id)));
   const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
   const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
-    opportunities.some((row) => !ownerKey(row[opportunityOwner]));
+    opportunities.some((row) => !ownerKey(opportunityOwner(row)));
   const teamOverview = teamAccess && !filters.ejecutivo;
   const targetAmount = (teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? null;
   const target = Number(targetAmount ?? 0);
@@ -797,7 +797,7 @@ export function commercialDashboard(
       <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
         <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
         <td>${money(amount(item))}</td><td>${item.closeDate ? `<time datetime="${item.closeDate}">${date(item.closeDate)}</time>` : 'Sin fecha'}<small${item.days !== null && item.days < 0 ? ' class="co-overdue"' : ''}>${item.days === null ? 'Define un cierre' : item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small></td>
-        <td>${canOpenOpportunity && canEditCommercialRecord(user, item.asesor_id, item.creada_por) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
+        <td>${canOpenOpportunity && canEditCommercialOpportunity(user, item.asesor_id, item.creada_por, item.tienda) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
       </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
       <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
     </div>`).join('')}
@@ -825,13 +825,13 @@ export function commercialDashboard(
   const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', meta: null }] : [])].map((executive) => {
     const id = Number(executive.id);
     const portfolio = accounts.filter((row) => ownerKey(row[accountOwner]) === id);
-    const assignedActive = active.filter((row) => ownerKey(row[opportunityOwner]) === id);
+    const assignedActive = active.filter((row) => ownerKey(opportunityOwner(row)) === id);
     const impactedAccounts = portfolio.filter(impacted).length;
     return {
       id, name: String(executive.nombre), accounts: portfolio.length, impacted: impactedAccounts,
       conversion: percentage(portfolio.filter(reachedForecast).length, impactedAccounts),
       activeCount: assignedActive.length, value: sum(assignedActive),
-      won: sum(won.filter((row) => ownerKey(row[opportunityOwner]) === id)),
+      won: sum(won.filter((row) => ownerKey(opportunityOwner(row)) === id)),
       target: Number(executive.meta ?? 0),
     };
   });
@@ -992,6 +992,24 @@ function table(labels: string[], rows: (string[] | TableRow)[], selectAccounts =
 }
 function search() {
   return `<label class="table-search">${icon('Search')}<input type="search" placeholder="Buscar en la tabla" aria-label="Buscar en la tabla"></label>`;
+}
+export function b2bStoreOpportunities(rows: Record<string, unknown>[], user: User, token: string) {
+  const tools = `<div class="row">
+    <a class="btn secondary" href="/reporte-de-cuenta" target="_blank" rel="noopener">${icon('ArrowUpRight')}Formulario público</a>
+    ${isB2BStoreExecutive(user) && canSeeAccounts(user) && canVisitModulePath(user, '/portal/oportunidades')
+      ? `<a class="btn" href="/portal/oportunidades?nuevo=1">${icon('Plus')}Nueva oportunidad</a>` : ''}
+  </div>`;
+  return heading('B2B Store', tools) + `<article class="card opportunities-table">
+    <div class="row table-bar compact-bar">${search()}<span class="count-chip">${rows.length} ${rows.length === 1 ? 'pendiente' : 'pendientes'}</span></div>
+    ${table(['ID', 'NIT', 'Cuenta', 'Tienda / Sede', 'Valor', 'Fecha de creación', 'Asignación', 'Acción'], rows.map((row) => [
+      '#' + Number(row.id), e(row.nit_cc), `<strong>${e(row.razon_social)}</strong><br><small>${e(row.lineas_solucion)}</small>`,
+      `${e(row.tienda)}<br><small>${e(row.asesor_nombre)}</small>`,
+      money(Number(row.valor_estimado || 0)), e(row.fecha_creacion),
+      '<span class="pill b2b-pending">Asignación pendiente</span>',
+      `<form method="post" action="/app/oportunidades/b2b-store/tomar" aria-label="Tomar oportunidad #${Number(row.id)}">
+        ${csrf(token)}<input type="hidden" name="id" value="${Number(row.id)}"><button type="submit">Tomar oportunidad</button>
+      </form>`,
+    ]), false, 'No hay oportunidades pendientes de asignación.')}</article>`;
 }
 function ticketTable(rows: Ticket[], user?: User) {
   const showClient = Boolean(user && user.rol !== 'CLIENTE');
