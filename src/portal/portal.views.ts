@@ -682,6 +682,15 @@ export function commercialDashboard(
   }).join('');
   const choices = (value: unknown, selected: unknown, label: unknown) =>
     `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
+  const advisorFilter = teamAccess ? `<form class="co-advisor-filter" action="${href}">
+    ${[...filterParams].filter(([key]) => key !== 'ejecutivo').map(([key, value]) =>
+      `<input type="hidden" name="${e(key)}" value="${e(value)}">`,
+    ).join('')}
+    <select id="bi-ejecutivo" name="ejecutivo" aria-label="Filtrar por asesor"><option value="">Todos los asesores</option>${executives.map((ex) =>
+      choices(Number(ex.id), filters.ejecutivo, ex.nombre),
+    ).join('')}</select>
+    <noscript><button type="submit" class="co-action">Aplicar</button></noscript>
+  </form>` : '';
   const filtersHeader = `<div class="co-heading">
     <div><h1>Tablero comercial</h1>
       <p>${opportunitiesVisible ? `${countLabel(active.length, 'oportunidad abierta', 'oportunidades abiertas')} <span aria-hidden="true">·</span> ${money(forecastValue)} de forecast activo`
@@ -689,11 +698,11 @@ export function commercialDashboard(
     <div class="co-heading-actions">
       <details class="co-filter-dropdown">
         <summary class="co-action"${filterParams.size ? ' data-filters-active aria-label="Filtrar. Hay filtros aplicados"' : ''}>${icon('SlidersHorizontal')}Filtrar</summary>
-        <form class="co-filters${teamAccess ? '' : ' co-filters-staff'}" method="get" action="${href}">
+        <form class="co-filters" method="get" action="${href}">
           <label class="co-date"><span>Desde</span><input type="date" name="desde" value="${e(filters.desde)}"></label>
           <label class="co-date"><span>Hasta</span><input type="date" name="hasta" value="${e(filters.hasta)}"></label>
           <select id="bi-categoria" name="categoria" aria-label="Categoría"><option value="">Todas las categorías</option>${verticalSegments.map((value) => choices(value, filters.categoria, segmentLabels[value] ?? value)).join('')}</select>
-          ${teamAccess ? `<select id="bi-ejecutivo" name="ejecutivo" aria-label="Ejecutivo"><option value="">Todos los ejecutivos</option>${executives.map((ex) => choices(Number(ex.id), filters.ejecutivo, ex.nombre)).join('')}</select>` : ''}
+          ${teamAccess && filters.ejecutivo ? `<input type="hidden" name="ejecutivo" value="${e(filters.ejecutivo)}">` : ''}
           <div class="co-filter-actions"><button type="submit" class="co-action co-primary">Aplicar ${icon('ArrowRight')}</button><a class="co-action co-reset" href="${href}" title="Limpiar filtros" aria-label="Limpiar filtros">${icon('RotateCcw')}</a></div>
         </form>
       </details>
@@ -766,7 +775,7 @@ export function commercialDashboard(
     <article class="co-card co-status">
       <header class="co-card-heading"><h2>Estado de oportunidades</h2><small>${stageTotal} en total</small></header>
       <ul>${stageRows.map(({ stage, label, count }) => {
-        const content = `<span><i class="co-dot co-dot-${stage.toLowerCase()}"></i>${e(label)}</span><small>${percentage(count, stageTotal)}</small><b>${count}</b>`;
+        const content = `<span><i class="co-dot co-dot-${stage.toLowerCase()}"></i>${e(label)}</span><b>${count}</b>`;
         return `<li>${opportunityListVisible ? `<a href="${reportLink('etapa', stage)}">${content}${icon('ArrowUpRight')}</a>` : `<div>${content}</div>`}</li>`;
       }).join('')}</ul>
     </article>
@@ -894,13 +903,14 @@ export function commercialDashboard(
 
   return `<div class="commercial-overview" data-commercial-board>
     ${filtersHeader}
-    <nav class="co-navigation" data-commercial-sections aria-label="Secciones del tablero">
-      <div>${opportunitiesVisible ? `<a href="#panorama" aria-current="location">${icon('ChartNoAxesCombined')}Panorama</a><a href="#prioridades">Siguiente acción</a>` : ''}
+    <div class="co-navigation">
+      <nav class="co-section-links" data-commercial-sections aria-label="Secciones del tablero">${opportunitiesVisible ? `<a href="#panorama" aria-current="location">${icon('ChartNoAxesCombined')}Panorama</a><a href="#prioridades">Siguiente acción</a>` : ''}
         <a href="#pipeline">${opportunitiesVisible ? 'Pipeline' : 'Avance de cuentas'}</a>
         ${accountsVisible && opportunitiesVisible ? `<a href="#equipo">${personal ? 'Mi desempeño' : 'Equipo'}</a>` : ''}
-        ${opportunitiesVisible ? '<a href="#etapas">Desglose por etapa</a>' : ''}</div>
+        ${opportunitiesVisible ? '<a href="#etapas">Desglose por etapa</a>' : ''}</nav>
+      ${advisorFilter}
       <small>Valores en pesos colombianos (COP)</small>
-    </nav>
+    </div>
     ${opportunitiesVisible ? overview + priorities : ''}
     <section class="${accountsVisible && opportunitiesVisible ? 'co-pair' : ''}" id="pipeline" aria-label="${opportunitiesVisible ? 'Pipeline de oportunidades' : 'Avance de cuentas'}">${opportunitiesVisible ? pipeline : ''}${accountsVisible ? funnel : ''}</section>
     ${accountsVisible && opportunitiesVisible ? performance : ''}

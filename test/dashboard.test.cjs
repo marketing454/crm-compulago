@@ -29,6 +29,30 @@ test('el gráfico vacío conserva valores cero y la tabla accesible sin JavaScri
   assert.doesNotMatch(html, /id="bi-ejecutivo"/);
 });
 
+test('el filtro rápido de asesores conserva los filtros y respeta el acceso al equipo', () => {
+  const inputs = {
+    ...data,
+    filters: { ...data.filters, desde: '2026-12-01', hasta: '2026-12-15' },
+    executives: [{ id: 3, nombre: 'Laura' }, { id: 4, nombre: 'Carlos' }],
+  };
+  for (const user of [{ rol: 'ADMIN' }, { rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO' }]) {
+    const html = commercialDashboard(user, inputs);
+    const filter = html.match(/class="co-section-links"[\s\S]*?<\/nav>\s*<form class="co-advisor-filter" action="\/dashboard">([\s\S]*?)<\/form>/)[1];
+    assert.match(filter, /name="desde" value="2026-12-01"/);
+    assert.match(filter, /name="hasta" value="2026-12-15"/);
+    assert.match(filter, /name="categoria" value="SALUD"/);
+    assert.match(filter, /name="ejecutivo" aria-label="Filtrar por asesor"/);
+    assert.match(filter, /<option value="">Todos los asesores<\/option>/);
+    assert.match(filter, /<option value="3" selected>Laura<\/option><option value="4">Carlos<\/option>/);
+    const panel = html.match(/<form class="co-filters"[\s\S]*?<\/form>/)[0];
+    assert.match(panel, /type="hidden" name="ejecutivo" value="3"/);
+  }
+  const individual = commercialDashboard({ rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', id: 3 }, {
+    ...inputs, filters: { ...inputs.filters, ejecutivo: undefined }, executives: [inputs.executives[0]],
+  });
+  assert.doesNotMatch(individual, /co-advisor-filter|name="ejecutivo"/);
+});
+
 test('el ranking ordena el forecast activo y conserva los filtros en sus enlaces', () => {
   const html = commercialDashboard({ rol: 'ADMIN', nombre: 'Ana', id: 2 }, {
     filters: { categoria: 'SALUD', desde: '2026-12-01', hasta: '2026-12-15' },
@@ -167,9 +191,10 @@ test('el resumen cuenta toda la cartera por las seis etapas del forecast', () =>
   });
   const card = html.match(/<article class="co-card co-status">([\s\S]*?)<\/article>/)[1];
   assert.match(card, /21 en total/);
-  assert.match(card, /Estudio \(ES\)<\/span><small>67 %<\/small><b>14<\/b>/);
-  assert.match(card, /Facturado \(F\)<\/span><small>10 %<\/small><b>2<\/b>/);
-  assert.match(card, /Perdido<\/span><small>10 %<\/small><b>2<\/b>/);
+  assert.match(card, /Estudio \(ES\)<\/span><b>14<\/b>/);
+  assert.match(card, /Facturado \(F\)<\/span><b>2<\/b>/);
+  assert.match(card, /Perdido<\/span><b>2<\/b>/);
+  assert.doesNotMatch(card, /\d+\s*%/);
   assert.doesNotMatch(card, /Abiertas|Ganadas|Abandonadas|Perdidas/);
   assert.deepEqual([...card.matchAll(/href="\/portal\/oportunidades\?[^"]*desde=2026-01-01&amp;agente=3&amp;etapa=([^"]+)"/g)]
     .map(([, stage]) => stage), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
