@@ -350,7 +350,7 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
     'data-nit="900123456" selected',
     'placeholder="Buscar por NIT o razón social"',
     'name="solucion_0"',
-    'name="solucion_6"',
+    'name="solucion_9"',
     'name="valor_estimado"',
     'name="descripcion"',
     'name="fecha_cierre"',
@@ -361,8 +361,8 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
   ]) {
     assert.ok(formHtml.includes(field), `Falta campo ${field}`);
   }
-  assert.doesNotMatch(formHtml, /name="solucion_7"|name="probabilidad"|name="nit_cc"/);
-  assert.match(formHtml, /<legend>Soluciones<\/legend>[\s\S]*?name="solucion_6"[\s\S]*?name="valor_estimado"/);
+  assert.doesNotMatch(formHtml, /name="solucion_10"|name="probabilidad"|name="nit_cc"/);
+  assert.match(formHtml, /<legend>Línea de solución \*<\/legend>[\s\S]*?name="solucion_9"[\s\S]*?name="valor_estimado"/);
   assert.doesNotMatch(formHtml, /selección múltiple/);
   assert.doesNotMatch(formHtml, /data-open-quick-account|id="quick-account"/);
   assert.deepEqual(
@@ -375,8 +375,24 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
     ],
   );
   assert.match(formHtml, /<details class="account-create-section opportunity-billing" aria-labelledby="opportunity-billing">\s*<summary><h2 id="opportunity-billing"><span><svg[^>]*data-icon="ReceiptText"/);
-  const { publicOpportunityPage } = require('../dist/portal/forms');
-  assert.match(publicOpportunityPage('tok'), /name="linea_9"/);
+  const { pipelineOpportunityDialog, publicOpportunityPage } = require('../dist/portal/forms');
+  const solutions = ['COMPUTO', 'IMPRESION', 'SERVER Y ALMACENAMIENTO', 'LICENCIAMIENTO', 'PROTECCION Y SEGURIDAD',
+    'IMAGEN Y VIDEO', 'RESPALDO ENERGETICO', 'SERVICIOS E IMPLEMENTACION', 'CONECTIVIDAD', 'OTROS'];
+  for (const html of [formHtml, pipelineOpportunityDialog('tok')]) {
+    assert.deepEqual([...html.matchAll(/class="line-chip task-checkbox-label"><span class="task-checkbox"><input type="checkbox" name="solucion_\d+" value="([^"]+)"/g)]
+      .map(([, value]) => value), solutions);
+  }
+  assert.equal([...publicOpportunityPage('tok').matchAll(/name="linea_\d+"/g)].length, solutions.length);
+});
+
+test('editar una oportunidad marca las líneas históricas equivalentes y conserva las demás', async () => {
+  const store = { query: async (sql) => sql.includes('FROM oportunidades') ? [{
+    cliente_id: 1, estado: 'ES', lineas_solucion: 'Server, Licencia específica, COMPUTO, CCTV / Seguridad modular, CONECTIVIDAD',
+  }] : [{ id: 1, nombre: 'Cuenta' }] };
+  const html = await modulePage(store, { id: 2, rol: 'ADMIN' }, 'oportunidades', 'Oportunidades', [{ _id: 1 }], 'tok', { editar: '1' });
+  assert.deepEqual([...html.matchAll(/name="solucion_\d+" value="([^"]+)" checked/g)].map(([, value]) => value),
+    ['COMPUTO', 'SERVER Y ALMACENAMIENTO', 'PROTECCION Y SEGURIDAD', 'CONECTIVIDAD']);
+  assert.match(html, /Soluciones del reporte original: Licencia específica/);
 });
 
 test('el alta rápida de Oportunidades y del embudo comparten los campos del formulario de Cuentas', async () => {

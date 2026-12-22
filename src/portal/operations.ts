@@ -3,13 +3,12 @@ import { hash } from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import type { User } from './portal.store';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
-import { editableOpportunitySolution, isOpportunityWorkflowStage, opportunitySolutions, opportunityToday, parseOpportunityAmount, savedOpportunitySolutions, validOpportunityDate } from './opportunities';
+import { canonicalOpportunitySolution, isOpportunityWorkflowStage, opportunitySolutions, opportunityToday, parseOpportunityAmount, savedOpportunitySolutions, selectedOpportunitySolutions, validOpportunityDate } from './opportunities';
 import {
   accountStatuses,
   allCompulagoStores,
   companyTypes,
   currentPeriod,
-  opportunityLines,
   opportunityProfiles,
   verticalSegments,
 } from './sections';
@@ -132,7 +131,7 @@ export async function operate(
       ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Ingresa un correo electrónico válido.');
       const profileVal = field('perfil', 40, true);
       if (profileVal) ensure(opportunityProfiles.includes(profileVal), 'Selecciona un perfil válido.');
-      const selectedLines = opportunityLines.filter((_, idx) => form['linea_' + idx] === 'on');
+      const selectedLines = opportunitySolutions.filter((_, idx) => form['linea_' + idx] === 'on');
       ensure(selectedLines.length > 0, 'Selecciona al menos una línea de solución.');
       const description = field('descripcion', 8000);
       const closeDate = field('fecha_cierre', 10);
@@ -172,9 +171,9 @@ export async function operate(
 
       const status = field('estado', 30, true);
       ensure(status && (isOpportunityWorkflowStage(status) || existing?.estado === status), 'Selecciona un estado válido.');
-      const selected = opportunitySolutions.filter((_, index) => form['solucion_' + index] === 'on');
+      const selected = selectedOpportunitySolutions(form);
       const otherLines = savedOpportunitySolutions(existing?.lineas_solucion).filter((line) =>
-        !opportunitySolutions.some((option) => option === editableOpportunitySolution(line)),
+        !opportunitySolutions.some((option) => option === canonicalOpportunitySolution(line)),
       );
       ensure(selected.length || otherLines.length, 'Selecciona al menos una solución.');
       const solutions = [...selected, ...otherLines].join(', ');

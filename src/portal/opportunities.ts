@@ -1,11 +1,14 @@
 export const opportunitySolutions = [
-  'Server',
-  'Computadores',
-  'Impresión',
-  'Protección energética',
-  'CCTV / Seguridad modular',
-  'Software',
-  'Video / Imagen',
+  'COMPUTO',
+  'IMPRESION',
+  'SERVER Y ALMACENAMIENTO',
+  'LICENCIAMIENTO',
+  'PROTECCION Y SEGURIDAD',
+  'IMAGEN Y VIDEO',
+  'RESPALDO ENERGETICO',
+  'SERVICIOS E IMPLEMENTACION',
+  'CONECTIVIDAD',
+  'OTROS',
 ] as const;
 
 export const opportunityStages = {
@@ -54,21 +57,28 @@ export function opportunityStateLabel(value: string) {
   return value === 'PERDIDA' ? opportunityWorkflow.PERDIDA : isOpportunityStage(value) ? value + ' — ' + opportunityStages[value] : value;
 }
 
-const publicSolutions: Record<string, string> = {
-  'SERVER Y ALMACENAMIENTO': 'Server',
-  COMPUTO: 'Computadores',
-  IMPRESION: 'Impresión',
-  'RESPALDO ENERGETICO': 'Protección energética',
-  LICENCIAMIENTO: 'Software',
-  'IMAGEN Y VIDEO': 'Video / Imagen',
-};
+// Preserve the field order of opportunity forms opened before the catalog update.
+const legacySolutions = new Map([
+  ['Server', 'SERVER Y ALMACENAMIENTO'],
+  ['Computadores', 'COMPUTO'],
+  ['Impresión', 'IMPRESION'],
+  ['Protección energética', 'RESPALDO ENERGETICO'],
+  ['CCTV / Seguridad modular', 'PROTECCION Y SEGURIDAD'],
+  ['Software', 'LICENCIAMIENTO'],
+  ['Video / Imagen', 'IMAGEN Y VIDEO'],
+]);
 
 export function savedOpportunitySolutions(lines: unknown) {
   return String(lines ?? '').split(',').map((line) => line.trim()).filter(Boolean);
 }
 
-export function editableOpportunitySolution(line: string) {
-  return publicSolutions[line] ?? line;
+export function canonicalOpportunitySolution(line: string) {
+  return legacySolutions.get(line) ?? line;
+}
+
+export function selectedOpportunitySolutions(form: Record<string, unknown>) {
+  const legacySelections = new Set([...legacySolutions.values()].filter((_, index) => form['solucion_' + index] === 'on'));
+  return opportunitySolutions.filter((line, index) => form['solucion_' + index] === line || legacySelections.has(line));
 }
 
 const plainDecimal = '[0-9]{1,13}\\.[0-9]{1,2}';

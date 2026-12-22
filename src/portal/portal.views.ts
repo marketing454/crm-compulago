@@ -18,7 +18,7 @@ import {
   verticalSegments,
 } from './sections';
 import {
-  editableOpportunitySolution, isActiveForecastOpportunity, isWonOpportunity,
+  canonicalOpportunitySolution, isActiveForecastOpportunity, isWonOpportunity,
   forecastStageStates, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
 } from './opportunities';
 
@@ -851,7 +851,7 @@ export function commercialDashboard(
   for (const row of active) {
     const cents = Math.round(amount(row) * 100);
     if (cents <= 0) continue;
-    const solutions = [...new Set(savedOpportunitySolutions(row.lineas_solucion).map(editableOpportunitySolution))];
+    const solutions = [...new Set(savedOpportunitySolutions(row.lineas_solucion).map(canonicalOpportunitySolution))];
     if (!solutions.length) solutions.push('Sin solución');
     const share = Math.floor(cents / solutions.length);
     solutions.forEach((name, index) => {

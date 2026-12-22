@@ -6,13 +6,12 @@ import { canCreateCommercialAccount, canEditCommercialRecord, canManageCommercia
 import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
-import { editableOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions } from './opportunities';
+import { canonicalOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions, selectedOpportunitySolutions } from './opportunities';
 import {
   accountStatuses,
   companyTypes,
   compulagoStores,
   contactRoles,
-  opportunityLines,
   opportunityProfiles,
   segmentLabels,
   verticalSegments,
@@ -276,7 +275,7 @@ export function publicOpportunityPage(token: string, sent = false, error = '') {
     input('Correo electrónico', 'correo', '', 'email', 'required maxlength="254" placeholder="contacto@empresa.com"') +
     `</div>` +
     `<div class="form-divider">${icon('Target')}<span>Datos de la oportunidad</span></div>` +
-    `<fieldset class="chip-fieldset"><legend>Línea de solución * <small>(selecciona una o varias)</small></legend><div class="chip-grid">${opportunityLines
+    `<fieldset class="chip-fieldset"><legend>Línea de solución * <small>(selecciona una o varias)</small></legend><div class="chip-grid">${opportunitySolutions
       .map(
         (line, idx) =>
           labeledCheckbox(line, `name="linea_${idx}"`, false, 'line-chip'),
@@ -324,8 +323,9 @@ function opportunityFields(
   const status = String(values?.estado ?? 'ES');
   const stages = Object.keys(opportunityWorkflow);
   if (typeof op?.estado === 'string' && op.estado && !isOpportunityWorkflowStage(op.estado)) stages.unshift(op.estado);
-  const savedLines = savedOpportunitySolutions(op?.lineas_solucion).map(editableOpportunitySolution);
+  const savedLines = savedOpportunitySolutions(op?.lineas_solucion).map(canonicalOpportunitySolution);
   const otherLines = savedLines.filter((line) => !opportunitySolutions.some((option) => line === option));
+  const checkedLines = new Set(attempt ? selectedOpportunitySolutions(attempt.data) : savedLines);
   const choice = (value: unknown, label: unknown, selected: boolean) =>
     `<option value="${e(value)}"${selected ? ' selected' : ''}>${e(label)}</option>`;
   const controls = (content: string, layout = '') =>
@@ -340,9 +340,9 @@ function opportunityFields(
       'opportunity-identification-grid',
     )) +
     createFormSection('opportunity-information', 'Información', 'Target',
-      `<fieldset class="check-grid opportunity-solutions"><legend>Soluciones</legend>${opportunitySolutions.map((line, index) =>
-        labeledCheckbox(line, `name="solucion_${index}"`, attempt ? values?.['solucion_' + index] === 'on' : savedLines.includes(line)),
-      ).join('')}</fieldset>` +
+      `<fieldset class="chip-fieldset opportunity-solutions"><legend>Línea de solución *</legend><div class="chip-grid">${opportunitySolutions.map((line, index) =>
+        labeledCheckbox(line, `name="solucion_${index}" value="${e(line)}"`, checkedLines.has(line), 'line-chip'),
+      ).join('')}</div></fieldset>` +
       (otherLines.length ? `<p class="opportunity-previous-solutions">Soluciones del reporte original: ${e(otherLines.join(', '))}</p>` : '') +
       controls(
         input('Valor (COP)', 'valor_estimado', formatOpportunityAmount(String(values?.valor_estimado ?? '0')), 'text',

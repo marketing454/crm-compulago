@@ -16,7 +16,7 @@ const accountForm = {
   tipo_cuenta: 'NUEVO', tipo_empresa: 'PyME', segmento_vertical: 'INDUSTRIA',
 };
 const opportunityForm = {
-  id: '0', action: 'guardar', cliente_id: '42', estado: 'ES', solucion_0: 'on',
+  id: '0', action: 'guardar', cliente_id: '42', estado: 'ES', solucion_0: 'COMPUTO',
   fecha_cierre: opportunityToday(), descripcion: 'Solución propuesta', valor_estimado: '1000',
 };
 
@@ -37,13 +37,13 @@ test('mover una cuenta a Forecast exige crear una oportunidad vinculada y evita 
     if (sql.startsWith('UPDATE usuarios SET tipo_cuenta')) [current] = params;
     return [{ insertId: 71 }];
   } });
-  const form = { ...opportunityForm, id: '99', cliente_id: '99', estado: 'FORECAST', estado_oportunidad: 'POC' };
+  const form = { ...opportunityForm, id: '99', cliente_id: '99', estado: 'FORECAST', estado_oportunidad: 'POC', solucion_9: 'OTROS' };
   const move = (from, data, id = 30) => store.moveAccountStatus(user, id, from, 'FORECAST', '127.0.0.1', data);
   for (const origin of ['NUEVO', 'APERTURA', 'REACTIVACIÓN', 'RECORDACIÓN', 'SEGUIMIENTO', '']) {
     current = origin;
     writes.length = 0;
     await assert.rejects(move(origin, {}), /Completa los datos para crear la oportunidad/);
-    await assert.rejects(move(origin, { ...form, solucion_0: '' }), /Selecciona al menos una solución/);
+    await assert.rejects(move(origin, { ...form, solucion_0: '', solucion_9: '' }), /Selecciona al menos una solución/);
     assert.equal(await move(origin, form, 31), 'missing');
     assert.equal(current, origin);
     assert.equal(writes.length, 0);
@@ -52,11 +52,21 @@ test('mover una cuenta a Forecast exige crear una oportunidad vinculada y evita 
     assert.equal(writes.length, 4);
     assert.match(writes[0].sql, /^INSERT INTO oportunidades/);
     assert.equal(writes[0].params[0], 30);
+    assert.equal(writes[0].params[3], 'COMPUTO, OTROS');
     assert.equal(writes[0].params[7], 'POC');
     assert.deepEqual(writes[2].params, ['FORECAST', 30]);
     assert.equal(await move(origin, form), 'conflict');
     assert.equal(writes.length, 4);
   }
+});
+
+test('las oportunidades aceptan líneas del nuevo catálogo y de formularios ya abiertos', () => {
+  const { selectedOpportunitySolutions } = require('../dist/portal/opportunities');
+  assert.deepEqual(selectedOpportunitySolutions({ solucion_0: 'on', solucion_5: 'on' }),
+    ['SERVER Y ALMACENAMIENTO', 'LICENCIAMIENTO']);
+  assert.deepEqual(selectedOpportunitySolutions({ solucion_0: 'COMPUTO', solucion_7: 'SERVICIOS E IMPLEMENTACION', solucion_8: 'CONECTIVIDAD' }),
+    ['COMPUTO', 'SERVICIOS E IMPLEMENTACION', 'CONECTIVIDAD']);
+  assert.deepEqual(selectedOpportunitySolutions({ solucion_9: 'Inventada', solucion_10: 'on' }), []);
 });
 
 test('los embudos ofrecen agarradera y acción Mover en las tarjetas autorizadas', () => {

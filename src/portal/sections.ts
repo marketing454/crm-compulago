@@ -212,18 +212,6 @@ export const compulagoStores: { city: string; stores: string[] }[] = [
 export const allCompulagoStores = compulagoStores.flatMap((g) => g.stores);
 
 export const opportunityProfiles = ['ADMINISTRATIVO', 'COMPRAS', 'IT', 'COMERCIAL'];
-export const opportunityLines = [
-  'COMPUTO',
-  'IMPRESION',
-  'SERVER Y ALMACENAMIENTO',
-  'LICENCIAMIENTO',
-  'PROTECCION Y SEGURIDAD',
-  'IMAGEN Y VIDEO',
-  'RESPALDO ENERGETICO',
-  'SERVICIOS E IMPLEMENTACION',
-  'CONECTIVIDAD',
-  'OTROS',
-];
 
 export const categories = [
   'Datacenter/Servidores',
