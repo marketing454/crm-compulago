@@ -1,0 +1,222 @@
+.chrono-field {
+  display: inline-grid;
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+.chrono-field [hidden] {
+  display: none;
+}
+.chrono-field .chrono-trigger {
+  display: flex;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 13px;
+  border: 1px solid #cbdad5;
+  border-radius: 12px;
+  background: white;
+  color: var(--dark);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  text-align: left;
+}
+.chrono-trigger[data-empty] {
+  color: #596e69;
+}
+.chrono-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chrono-field .chrono-trigger:hover:not(:disabled) {
+  border-color: #a9c6bc;
+  background: #f6faf8;
+}
+.chrono-field .chrono-trigger:is(:focus-visible, [aria-expanded='true']) {
+  border-color: var(--green);
+  outline: 2px solid #d4f6e7;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--green);
+}
+.chrono-field .chrono-trigger[aria-invalid='true'] {
+  border-color: #f27487;
+}
+.chrono-field .chrono-trigger:disabled {
+  cursor: default;
+  background: #f3f7f5;
+}
+.chrono-trigger svg, .chrono-arrow svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: #596e69;
+}
+.chrono-panel {
+  position: fixed;
+  inset: auto;
+  width: min(306px, calc(100vw - 16px));
+  max-width: none;
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  padding: 9px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #d1ded8;
+  border-radius: 13px;
+  background: white;
+  color: var(--dark);
+  box-shadow: 0 10px 24px #162e2b22;
+  font-size: 14px;
+  font-weight: 500;
+}
+.chrono-panel:popover-open {
+  display: grid;
+  gap: 9px;
+  animation: chrono-in 160ms ease-out both;
+}
+@keyframes chrono-in {
+  from { scale: .98; }
+  to { scale: 1; }
+}
+.chrono-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+.chrono-month, .chrono-heading {
+  text-transform: capitalize;
+}
+.chrono-bar > .px-select, .chrono-bar > select:not([hidden]) {
+  width: 100px;
+}
+.chrono-bar .px-select .px-trigger, .chrono-bar > select:not([hidden]) {
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+.chrono-panel .px-panel {
+  --px-menu-min-width: 100px;
+}
+.chrono-panel .px-panel .px-option {
+  min-height: 32px;
+}
+.chrono-calendar {
+  display: grid;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #dce7e3;
+  border-radius: 10px;
+}
+.chrono-navigation, .chrono-week {
+  display: grid;
+  align-items: center;
+}
+.chrono-navigation {
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  justify-items: center;
+  min-height: 34px;
+}
+.chrono-week {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+.chrono-weekday {
+  padding-block: 6px;
+  color: #607578;
+  font-size: 12px;
+}
+.chrono-cell {
+  display: grid;
+  justify-items: center;
+}
+.chrono-panel :is(.chrono-arrow, .chrono-day, .chrono-clear) {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dark);
+  font: inherit;
+}
+.chrono-panel .chrono-arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.chrono-panel .chrono-day {
+  position: relative;
+  width: min(100%, 35px);
+  height: 35px;
+  border-radius: 50%;
+  font-variant-numeric: tabular-nums;
+}
+.chrono-panel .chrono-day[data-outside] {
+  color: #748882;
+}
+.chrono-panel :is(.chrono-arrow, .chrono-day):disabled {
+  color: #899b95;
+  cursor: default;
+  opacity: .65;
+}
+.chrono-panel :is(.chrono-arrow, .chrono-day, .chrono-clear):hover:not(:disabled) {
+  background: #eaf5f0;
+}
+.chrono-panel .chrono-cell[aria-selected='true'] .chrono-day {
+  background: #a2efcf;
+  color: #103f34;
+  font-weight: 750;
+}
+.chrono-day[aria-current='date']::after {
+  position: absolute;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--green);
+  content: '';
+}
+.chrono-panel :is(.chrono-arrow, .chrono-day, .chrono-clear):focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+.chrono-panel .chrono-clear {
+  justify-self: end;
+  padding: 5px 9px;
+  color: var(--green);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.chrono-panel .chrono-clear[hidden] {
+  display: none;
+}
+.chrono-error {
+  color: #ac2747;
+  font-size: 12px;
+}
+.co-date .chrono-field {
+  flex: 1;
+}
+.co-date .chrono-field .chrono-trigger {
+  min-height: 30px;
+  border: 0;
+  padding: 4px 3px;
+  background: transparent;
+  font-size: 13px;
+}
+.co-date .chrono-trigger svg {
+  order: 1;
+  margin-inline-start: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chrono-panel:popover-open {
+    animation: none;
+  }
+}

@@ -1,0 +1,664 @@
+import { accountDocument } from './accounts';
+import { escapeHtml as e, icon, labeledCheckbox, page, records } from './portal.views';
+import { User, PortalStore } from './portal.store';
+import { tiers } from './operations';
+import { isPlpHibernating } from '../loyalty/plp-access';
+import type { RowDataPacket } from 'mysql2/promise';
+import { editableOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions } from './opportunities';
+import {
+  accountStatuses,
+  companyTypes,
+  compulagoStores,
+  contactRoles,
+  opportunityLines,
+  opportunityProfiles,
+  segmentLabels,
+  verticalSegments,
+} from './sections';
+
+function input(
+  label: string,
+  name: string,
+  value: unknown = '',
+  type = 'text',
+  attrs = 'required maxlength="100"',
+) {
+  return `<label>${label}<input type="${type}" name="${name}" value="${e(value)}" ${attrs}></label>`;
+}
+function select(label: string, name: string, options: string[], value: unknown = '') {
+  return `<label>${label}<select name="${name}">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${e(o)}</option>`).join('')}</select></label>`;
+}
+const password = input(
+  'Contraseña · mínimo 8 caracteres con letras y números',
+  'password',
+  '',
+  'password',
+  'required minlength="8" maxlength="72" autocomplete="new-password"',
+);
+const reason =
+  '<label>Motivo<textarea name="motivo" required minlength="10" maxlength="500"></textarea></label>';
+const hidden = (token: string, id = 0) =>
+  `<input type="hidden" name="csrf" value="${e(token)}"><input type="hidden" name="id" value="${id}">`;
+const submit = (action: string, label: string) => `<button name="action" value="${action}">${label}</button>`;
+interface AccountAdvisor extends RowDataPacket {
+  id: number;
+  nombre: string;
+}
+const accountAdvisors = "SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre";
+
+function accountOwner(advisors: AccountAdvisor[], assigned: number) {
+  return `<label>Propietario (Asesor)<select name="asignado"><option value="">Sin asignar</option>${advisors.map((advisor) =>
+    `<option value="${Number(advisor.id)}"${assigned === advisor.id ? ' selected' : ''}>${e(advisor.nombre)}</option>`,
+  ).join('')}</select></label>`;
+}
+
+function accountClassification(person: Record<string, unknown> | undefined, creating: boolean) {
+  const options = (label: string, name: string, values: string[], selected: unknown, labels: Record<string, string> = {}) =>
+    `<label>${label}<select name="${name}"${creating ? ' required' : ''}><option value="">Seleccionar</option>${values.map((value) =>
+      `<option value="${e(value)}"${selected === value ? ' selected' : ''}>${e(labels[value] ?? value)}</option>`,
+    ).join('')}</select></label>`;
+  return options('Estado', 'tipo_cuenta', accountStatuses, person?.tipo_cuenta ?? (creating ? 'NUEVO' : '')) +
+    options('Tipo', 'tipo_empresa', companyTypes, person?.tipo_empresa, {
+      SoHo: 'SOHO (Small Office / Home Office)',
+      PyME: 'PYME (Pequeñas y Medianas Empresas)',
+      TPyME: 'TPYME (Transforma Pymes)',
+      ESI: 'ESI (Empresas de Soluciones Integrales)',
+    }) +
+    options('Segmento', 'segmento_vertical', verticalSegments, person?.segmento_vertical, segmentLabels);
+}
+
+function createFormSection(id: string, title: string, symbol: string, content: string) {
+  return `<section class="account-create-section" aria-labelledby="${id}">
+    <h2 id="${id}"><span>${icon(symbol)}</span>${title}</h2>${content}
+  </section>`;
+}
+
+function accountDocumentInputs(person: Record<string, unknown> | undefined, required = '') {
+  const document = accountDocument(person?.tax_id, person?.tax_id_dv);
+  return input('ID / NIT', 'tax_id', document?.key ?? person?.tax_id, 'text',
+    required + 'maxlength="50" inputmode="numeric" autocomplete="off" placeholder="Ej. 900123456"') +
+    input('DV', 'tax_id_dv', document?.verificationDigit ?? person?.tax_id_dv, 'text',
+      'aria-label="Dígito de verificación" inputmode="numeric" maxlength="1" pattern="[0-9]" autocomplete="off"');
+}
+
+function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false) {
+  const required = editing ? '' : 'required ';
+  return createFormSection('account-identification', 'Datos de la cuenta', 'Building2',
+    `<div class="account-create-grid account-create-identity">
+      <div data-account-document>
+        <div class="account-document-row">
+          ${accountDocumentInputs(person, required)}
+          <button type="button" class="btn secondary" data-document-check aria-label="Consultar ID / NIT">${icon('Search')}Consultar</button>
+        </div>
+        <div id="account-document-result" class="account-document-result" role="status"></div>
+      </div>
+      ${input('Nombre o razón social', 'nombre_empresa', person?.nombre_empresa, 'text', 'required maxlength="180"')}
+    </div>`,
+  ) + createFormSection('account-contact', 'Contacto principal', 'ContactRound',
+    '<div class="account-create-grid account-create-contact">' +
+    input('Nombre', 'contacto_nombre', person?.contacto_nombre, 'text', required + 'maxlength="150"') +
+    input('Teléfono', 'contacto_telefono', person?.contacto_telefono, 'tel', required + 'maxlength="50" placeholder="+57 300 000 0000"') +
+    input('Correo electrónico', 'contacto_correo', person?.contacto_correo, 'email', required + 'maxlength="254" placeholder="nombre@empresa.com"') +
+    (editing ? `<label hidden data-edit-contact-role>Cargo del contacto<select name="contacto_cargo" disabled><option value="">Seleccionar</option>${contactRoles.map((role) => `<option>${e(role)}</option>`).join('')}</select></label>` : '') +
+    '</div>',
+  ) + createFormSection('account-classification', 'Clasificación', 'SlidersHorizontal',
+    `<div class="account-create-grid account-create-classification">${accountClassification(person, !editing)}${accountOwner(advisors, assigned)}</div>`,
+  );
+}
+
+export async function pipelineAccountEditor(store: PortalStore, token: string) {
+  return quickAccountDialog(token, await store.query<AccountAdvisor>(accountAdvisors), true);
+}
+
+function quickAccountDialog(token: string, advisors: AccountAdvisor[], editing = false) {
+  const dialog = editing ? 'quick-account-edit' : 'quick-account';
+  const title = editing ? 'Editar cuenta' : 'Crear cuenta';
+  return `<dialog id="${dialog}" class="quick-account-dialog" aria-labelledby="${dialog}-title">
+    <form class="card fields account-create" method="post" action="${editing ? '/app/cuentas/estado/editar' : '/portal/clientes/alta-rapida'}" data-quick-account>
+      <div class="quick-account-header"><h2 id="${dialog}-title">${title}</h2><button type="button" class="icon-btn" data-close-quick-account aria-label="Cerrar">${icon('X')}</button></div>
+      ${hidden(token)}
+      ${editing ? '<input type="hidden" name="origen"><input type="hidden" name="contacto_id">' : ''}
+      <div class="quick-account-body"${editing ? ' hidden' : ''}>
+        <p class="account-create-error" data-quick-account-error role="alert" tabindex="-1" hidden></p>
+        ${accountCreationFields(advisors, 0, undefined, editing)}
+      </div>
+      ${editing ? '<p class="quick-account-status" data-quick-edit-status role="status"></p>' : ''}
+      <div class="account-create-actions">
+        <button class="btn secondary" type="button" data-close-quick-account>Cancelar</button>
+        <button type="submit"${editing ? ' disabled' : ''}>${editing ? 'Guardar cambios' : 'Crear y asociar'}</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+const registration = (token: string) =>
+  `${hidden(token)}${input('Nombre o empresa', 'nombre')}${select('Perfil', 'rol', ['CLIENTE', 'SOPORTE'])}${input('NIT o cédula · obligatorio para clientes', 'nit', '', 'text', 'maxlength="50"')}${input('Teléfono', 'telefono', '', 'tel')}${input('Correo', 'email', '', 'email')}${password}${submit('solicitar', 'Enviar solicitud')}`;
+export function publicRegistration(token: string, sent: boolean, error = '') {
+  return page(
+    'Solicitar acceso',
+    `<main class="registration"><a href="/login">← Volver al ingreso</a><form class="card fields" method="post" action="/registro"><h1>Solicitar acceso</h1>${error ? `<p role="alert">${e(error)}</p>` : ''}${sent ? '<p>Solicitud recibida. Administración revisará tu acceso.</p>' : registration(token)}</form></main>`,
+  );
+}
+export function contactPage(token: string, sent = false, error = '') {
+  const fields =
+    hidden(token) +
+    input('Empresa', 'empresa') +
+    input('NIT', 'nit', '', 'text', 'required maxlength="30"') +
+    input('Correo', 'email', '', 'email') +
+    input('Teléfono', 'telefono', '', 'tel') +
+    '<label>Mensaje<textarea name="mensaje" maxlength="4000" required></textarea></label>' +
+    submit('contactar', 'Enviar mensaje');
+  return page(
+    'Contacto',
+    '<main class="registration"><a href="/login">← Volver al ingreso</a><form class="card fields" method="post" action="/contacto"><h1>Contacto comercial</h1>' +
+      (error ? '<p role="alert">' + e(error) + '</p>' : '') +
+      (sent ? '<p>Recibimos tu mensaje.</p>' : fields) +
+      '</form></main>',
+  );
+}
+function storeSelect(selected = '', required = false) {
+  return `<label>Tienda / Sede<select name="tienda" ${required ? 'required' : ''}><option value="">Seleccionar tienda / sede</option>${compulagoStores
+    .map(
+      (g) =>
+        `<optgroup label="${e(g.city)}">${g.stores
+          .map((s) => `<option value="${e(s)}" ${selected === s ? 'selected' : ''}>${e(s)}</option>`)
+          .join('')}</optgroup>`,
+    )
+    .join('')}</select></label>`;
+}
+
+export function publicOpportunityPage(token: string, sent = false, error = '') {
+  const defaultDate = opportunityToday();
+  const fields =
+    hidden(token) +
+    `<div class="advisor-band"><div class="band-head">${icon('Headset')}<div><b>Identificación del asesor</b><small>Selecciona primero tu tienda Compulago y luego escribe tu nombre</small></div></div><div class="form-grid">` +
+    storeSelect('', true) +
+    input('Asesor de tienda', 'asesor_nombre', '', 'text', 'required maxlength="150" placeholder="Tu nombre completo"') +
+    `</div></div>` +
+    `<div class="form-divider">${icon('Building2')}<span>Datos del cliente / cuenta</span></div>` +
+    `<div class="form-grid three">` +
+    input('NIT / CC', 'nit_cc', '', 'text', 'required maxlength="50" placeholder="Ej. 900123456-7"') +
+    input('Razón social / Nombre', 'razon_social', '', 'text', 'required maxlength="180" placeholder="Nombre de la empresa"') +
+    `<label>Perfil<select name="perfil"><option value="">Sin especificar</option>${opportunityProfiles.map((p) => `<option value="${p}">${p}</option>`).join('')}</select></label>` +
+    input('Contacto', 'contacto', '', 'text', 'required maxlength="150" placeholder="Persona de contacto"') +
+    input('Teléfono contacto', 'telefono', '', 'tel', 'required maxlength="50" placeholder="Ej. 300 123 4567"') +
+    input('Correo electrónico', 'correo', '', 'email', 'required maxlength="254" placeholder="contacto@empresa.com"') +
+    `</div>` +
+    `<div class="form-divider">${icon('Target')}<span>Datos de la oportunidad</span></div>` +
+    `<fieldset class="chip-fieldset"><legend>Línea de solución * <small>(selecciona una o varias)</small></legend><div class="chip-grid">${opportunityLines
+      .map(
+        (line, idx) =>
+          labeledCheckbox(line, `name="linea_${idx}"`, false, 'line-chip'),
+      )
+      .join('')}</div></fieldset>` +
+    `<div class="opp-bottom"><label>Descripción de la oportunidad<textarea name="descripcion" required maxlength="8000" placeholder="Detalla el requerimiento, cantidades, marcas, presupuesto estimado o contexto de la oportunidad..."></textarea></label>` +
+    `<div class="opp-side">` +
+    input('Fecha estimada de cierre', 'fecha_cierre', defaultDate, 'date', `required min="${defaultDate}" data-min-today`) +
+    `<div class="opp-hint">${icon('ShieldCheck')}<span>El equipo GAP recibirá este reporte con trazabilidad inmediata para brindarte acompañamiento comercial.</span></div>` +
+    `</div></div>` +
+    `<div class="public-submit"><button class="btn-modern" name="action" value="reportar"><span>Enviar reporte de oportunidad</span>${icon('ArrowRight')}</button></div>`;
+  return page(
+    'Reporte de oportunidad',
+    `<div class="public-shell"><main class="registration public-wide"><div class="public-brand"><img src="/public/logo.png" alt="Compulago"><span class="gap-pill">${icon('Sparkles')}Equipo GAP · Corporativo</span></div><form class="card fields public-card" method="post" action="/reporte-de-cuenta"><div class="public-hero"><h1>Reporte de oportunidad</h1><p class="form-intro">Llene los datos requeridos para registrar la trazabilidad de su oportunidad de negocio y recibir acompañamiento del departamento corporativo.</p></div>${error ? `<p role="alert" class="public-alert">${icon('CircleAlert')}<span>${e(error)}</span></p>` : ''}${
+      sent
+        ? `<div class="public-success"><i class="success-icon">${icon('CircleCheck')}</i><h2>¡Oportunidad registrada con éxito!</h2><p>Tu reporte ya quedó guardado en el CRM y el equipo GAP puede iniciar el acompañamiento.</p><a class="btn-modern" href="/reporte-de-cuenta">${icon('Plus')}<span>Reportar otra oportunidad</span></a></div>`
+        : fields
+    }</form></main></div>`,
+  );
+}
+
+const creation: Record<string, string> = {
+  oportunidades: 'Nueva oportunidad',
+  clientes: 'Crear cuenta',
+  usuarios: 'Crear usuario',
+  agentes: 'Crear agente',
+  departamentos: 'Crear departamento',
+  catalogo: 'Crear beneficio',
+  noticias: 'Crear noticia',
+  registros: 'Solicitar acceso',
+  aprobaciones: 'Nueva solicitud',
+  auditoria: 'Registrar evento',
+};
+function opportunityFields(
+  picker: string,
+  id = 0,
+  op?: Record<string, unknown>,
+  attempt?: { data: Record<string, unknown>; message: string },
+) {
+  const values = attempt?.data ?? op;
+  const today = opportunityToday();
+  const savedClosing = typeof op?.fecha_cierre === 'string' ? op.fecha_cierre : '';
+  const historicalClosing = savedClosing !== '' && savedClosing < today;
+  const closingDate = attempt ? values?.fecha_cierre : historicalClosing ? '' : savedClosing;
+  const status = String(values?.estado ?? 'ES');
+  const stages = Object.keys(opportunityWorkflow);
+  if (typeof op?.estado === 'string' && op.estado && !isOpportunityWorkflowStage(op.estado)) stages.unshift(op.estado);
+  const savedLines = savedOpportunitySolutions(op?.lineas_solucion).map(editableOpportunitySolution);
+  const otherLines = savedLines.filter((line) => !opportunitySolutions.some((option) => line === option));
+  const choice = (value: unknown, label: unknown, selected: boolean) =>
+    `<option value="${e(value)}"${selected ? ' selected' : ''}>${e(label)}</option>`;
+  const controls = (content: string, layout = '') =>
+    `<div class="account-create-grid opportunity-grid${layout ? ' ' + layout : ''}">${content}</div>`;
+  const probability = opportunityProbability(op ? op.dias : 0);
+  const billingOpen = attempt && (values?.orden_compra || values?.fecha_facturacion || values?.numero_factura);
+  return (attempt ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : '') +
+    createFormSection('opportunity-identification', 'Identificación', 'Building2', controls(
+      picker +
+      input('ID de la oportunidad', 'opportunity_id', id || 'Al guardar', 'text', 'readonly disabled') +
+      input('Fecha de creación', 'created', op?.creado ?? 'Al guardar', 'text', 'readonly disabled'),
+      'opportunity-identification-grid',
+    )) +
+    createFormSection('opportunity-information', 'Información', 'Target',
+      `<fieldset class="check-grid opportunity-solutions"><legend>Soluciones</legend>${opportunitySolutions.map((line, index) =>
+        labeledCheckbox(line, `name="solucion_${index}"`, attempt ? values?.['solucion_' + index] === 'on' : savedLines.includes(line)),
+      ).join('')}</fieldset>` +
+      (otherLines.length ? `<p class="opportunity-previous-solutions">Soluciones del reporte original: ${e(otherLines.join(', '))}</p>` : '') +
+      controls(
+        input('Valor (COP)', 'valor_estimado', formatOpportunityAmount(String(values?.valor_estimado ?? '0')), 'text',
+          `required inputmode="decimal" maxlength="20" pattern="${opportunityAmountPattern}" placeholder="Ej. 15.000.000,50" title="Usa puntos para los miles y hasta dos decimales." data-cop-amount`) +
+        `<div class="opportunity-closing-field">${input('Fecha estimada de cierre', 'fecha_cierre', closingDate, 'date',
+          `min="${today}" data-min-today${historicalClosing ? ' aria-describedby="opportunity-saved-closing"' : ' required'}`)}
+          ${historicalClosing ? `<small id="opportunity-saved-closing">Cierre registrado el ${e(savedClosing.split('-').reverse().join('/'))}</small>` : ''}
+        </div>`,
+      ) +
+      `<label class="opportunity-description">Descripción<textarea name="descripcion" required maxlength="8000">${e(values?.descripcion)}</textarea></label>`,
+    ) +
+    createFormSection('opportunity-status', 'Estado y probabilidad', 'SlidersHorizontal', controls(
+      `<label>Estado<select name="estado" required>${stages.map((code) =>
+        choice(code, opportunityStateLabel(code), status === code),
+      ).join('')}</select></label>` +
+      input('Probabilidad', 'probability', probability ? `${probability.label} · ${probability.days} ${probability.days === 1 ? 'día' : 'días'}` : '—', 'text', 'readonly disabled'),
+    )) +
+    `<details class="account-create-section opportunity-billing" aria-labelledby="opportunity-billing"${billingOpen ? ' open' : ''}>
+      <summary><h2 id="opportunity-billing"><span>${icon('ReceiptText')}</span>Información adicional</h2></summary>
+      ${controls(
+        input('Número de orden de compra', 'orden_compra', values?.orden_compra, 'text', 'maxlength="80"') +
+        input('Fecha de facturación', 'fecha_facturacion', values?.fecha_facturacion, 'date', '') +
+        input('Número de factura', 'numero_factura', values?.numero_factura, 'text', 'maxlength="80"'),
+      )}
+    </details>`;
+}
+
+export function pipelineOpportunityDialog(token: string) {
+  const account = '<input type="hidden" name="cliente_id">' +
+    '<label>Cuenta asociada<output class="quick-opportunity-account" name="account_display"></output></label>';
+  return `<dialog id="quick-opportunity" class="quick-account-dialog quick-opportunity-dialog" aria-labelledby="quick-opportunity-title">
+    <form class="card fields account-create opportunity-form" method="post" action="/app/cuentas/estado/oportunidades">
+      <div class="quick-account-header"><h2 id="quick-opportunity-title">Crear oportunidad</h2><button type="button" class="icon-btn" data-close-quick-opportunity aria-label="Cerrar">${icon('X')}</button></div>
+      ${hidden(token)}
+      <div class="quick-account-body">
+        <p class="account-create-error" data-quick-opportunity-error role="alert" tabindex="-1" hidden></p>
+        ${opportunityFields(account)}
+      </div>
+      <div class="account-create-actions">
+        <button class="btn secondary" type="button" data-close-quick-opportunity>Cancelar</button>
+        <button type="submit">Crear oportunidad</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+export async function modulePage(
+  store: PortalStore,
+  user: User,
+  key: string,
+  title: string,
+  rows: Record<string, unknown>[],
+  token: string,
+  query: Record<string, string>,
+  scope = '',
+  attempt?: { data: Record<string, unknown>; message: string },
+) {
+  const admin = user.rol === 'ADMIN',
+    staff = admin || user.rol === 'SOPORTE';
+  const plpActive = !isPlpHibernating();
+  const create = admin || (staff && ['registros', 'oportunidades'].includes(key)) ? creation[key] : '';
+  const prefix = scope ? scope + '&amp;' : '';
+  const path = '/portal/' + key + (scope ? '?' + scope : '');
+  const exportBtn =
+    admin && key === 'oportunidades'
+      ? `<a class="btn secondary" href="/portal/${key}/exportar${scope ? '?' + scope : ''}">${icon('Download')}Exportar CSV</a>`
+      : '';
+  const publicBtn =
+    key === 'oportunidades'
+      ? `<a class="btn secondary" href="/reporte-de-cuenta" target="_blank" rel="noopener">${icon('ArrowUpRight')}Formulario público</a>`
+      : '';
+  const tools =
+    create || exportBtn || publicBtn
+      ? `<div class="row">${publicBtn}${exportBtn}${create ? `<a class="btn" href="?${prefix}nuevo=1">${icon('Plus')}${create}</a>` : ''}</div>`
+      : '';
+  const iconLink = (href: string, symbol: string, label: string, cls = '') =>
+    `<a class="icon-btn ${cls}" href="${href}" title="${e(label)}" aria-label="${e(label)}">${icon(symbol)}</a>`;
+  const modeLink = (symbol: string, label: string, id: number, mode = 'editar') =>
+    iconLink(`?${prefix}${mode}=${id}`, symbol, label);
+  const iconPost = (
+    id: number,
+    action: string,
+    symbol: string,
+    label: string,
+    confirmText: string,
+    cls = 'danger',
+    tone = 'danger',
+  ) =>
+    `<form method="post" action="${path}">${hidden(token, id)}<button class="icon-btn ${cls}" name="action" value="${action}" title="${e(label)}" aria-label="${e(label)}" data-confirm="${e(confirmText)}" data-confirm-title="${e(label)}" data-confirm-tone="${tone}">${icon(symbol)}</button></form>`;
+  const deleteBtn = (id: number, what: string) =>
+    iconPost(id, 'eliminar', 'Trash2', 'Eliminar', `¿Seguro que deseas eliminar ${what}? Esta acción no se puede deshacer.`);
+
+  function actions(row: Record<string, unknown>) {
+    const id = Number(row._id);
+    if (!staff || !id) return '';
+    const items: string[] = [];
+    if (key === 'clientes') {
+      items.push(iconLink('/clientes/' + id, 'Eye', 'Ver ficha de cuenta'));
+      if (admin) items.push(modeLink('Pencil', 'Editar cuenta', id));
+      if (plpActive) {
+        items.push(modeLink('SlidersHorizontal', admin ? 'Ajustar nivel VIP' : 'Solicitar cambio de nivel VIP', id, 'ajuste'));
+      }
+    } else if (key === 'usuarios' && admin) {
+      if (row._agente) items.push(iconLink('/portal/clientes?agente=' + id, 'Eye', 'Ver cuentas del agente'));
+      items.push(modeLink('Pencil', 'Editar usuario', id));
+      items.push(deleteBtn(id, 'este usuario'));
+    } else if (key === 'agentes' && admin) {
+      items.push(iconLink('/portal/clientes?agente=' + id, 'Eye', 'Ver cuentas del agente'));
+      items.push(modeLink('Pencil', 'Editar agente', id));
+      items.push(deleteBtn(id, 'este agente'));
+    } else if (key === 'departamentos' && admin) {
+      items.push(iconLink('/portal/agentes?departamento=' + id, 'Eye', 'Ver agentes del departamento'));
+      items.push(modeLink('Pencil', 'Editar departamento', id));
+      items.push(deleteBtn(id, 'este departamento'));
+    } else if (admin && ['registros', 'aprobaciones'].includes(key)) {
+      if (row.Estado === 'PENDIENTE') {
+        items.push(
+          iconPost(id, 'APROBADO', 'Check', 'Aprobar', '¿Confirmas aprobar esta solicitud?', 'ok', 'ok'),
+        );
+        items.push(
+          iconPost(id, 'RECHAZADO', 'X', 'Rechazar', '¿Confirmas rechazar esta solicitud?', 'warn', 'danger'),
+        );
+      }
+      if (key === 'aprobaciones' || row.Estado === 'PENDIENTE') items.push(modeLink('Pencil', 'Editar', id));
+      items.push(deleteBtn(id, 'esta solicitud'));
+    } else if (key === 'oportunidades' && staff) {
+      items.push(modeLink('Pencil', 'Editar oportunidad', id));
+      items.push(deleteBtn(id, 'esta oportunidad'));
+    } else if (admin) {
+      items.push(modeLink('Pencil', 'Editar', id));
+      items.push(deleteBtn(id, 'este registro'));
+    }
+    return items.length ? `<div class="actions">${items.join('')}</div>` : '';
+  }
+
+  const id = Number(query.editar || query.ajuste || 0);
+  const row = rows.find((r) => r._id === id);
+  const canEditRow =
+    row &&
+    actions(row) &&
+    ((key === 'clientes' && ((plpActive && query.ajuste) || admin)) ||
+      (key === 'oportunidades' && staff) ||
+      (key === 'registros' && admin && row.Estado === 'PENDIENTE') ||
+      (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
+  const adding = create && query.nuevo === '1' && !id;
+  if (!canEditRow && !adding) {
+    if (key !== 'clientes') return records(title, rows, tools, actions, admin, key);
+    const agents = admin && typeof store?.query === 'function'
+      ? await store.query("SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre")
+      : [];
+    const selected = new URLSearchParams(scope);
+    const filterSelect = (
+      label: string,
+      name: string,
+      options: { value: string; label: string }[],
+    ) => `<label>${label}<select name="${name}"><option value="">Todos</option>${options.map((option) =>
+      `<option value="${e(option.value)}"${selected.get(name) === option.value ? ' selected' : ''}>${e(option.label)}</option>`,
+    ).join('')}</select></label>`;
+    const clearFilters = selected.size ? '<a href="/portal/clientes">Limpiar filtros</a>' : '';
+    const filters = `<details class="accounts-filter">
+      <summary class="btn secondary">${icon('ListFilter')}Filtrar</summary>
+      <form class="accounts-filter-panel" method="get" action="/portal/clientes">
+        ${input('NIT o razón social', 'cuenta', selected.get('cuenta'), 'search', 'maxlength="180"')}
+        ${filterSelect('Estado', 'tipo_cuenta', accountStatuses.map((value) => ({ value, label: value })))}
+        ${filterSelect('Tipo', 'tipo_empresa', companyTypes.map((value) => ({ value, label: value })))}
+        ${filterSelect('Segmento', 'segmento', verticalSegments.map((value) => ({ value, label: segmentLabels[value] ?? value })))}
+        ${admin ? filterSelect('Ejecutivo', 'agente', agents.map((agent) => ({ value: String(agent.id), label: agent.nombre }))) : ''}
+        ${selected.has('nivel') ? `<input type="hidden" name="nivel" value="${e(selected.get('nivel'))}">` : ''}
+        <div class="accounts-filter-actions">${clearFilters}<button type="submit">Aplicar filtros</button></div>
+      </form>
+    </details>`;
+    const toolbar = `<div class="accounts-toolbar">
+      ${create ? `<a class="btn" href="?${prefix}nuevo=1">${icon('Plus')}Crear cuenta</a>` : ''}
+      ${filters}
+      ${admin && rows.length ? `<form id="accounts-delete" method="post" action="${path}">
+        ${hidden(token)}
+        <button class="danger" type="submit" name="action" value="borrar_seleccion" hidden data-accounts-delete data-confirm="¿Borrar las cuentas seleccionadas?" data-confirm-title="Borrar cuentas">${icon('Trash2')}Borrar</button>
+      </form>` : ''}
+    </div>`;
+    return records(title, rows, toolbar, actions, admin, key);
+  }
+  const back = `<a href="${path}">← ${e(title)}</a>`;
+  const form = (heading: string, fields: string, buttons: string) => {
+    if ((key === 'clientes' && !id) || key === 'oportunidades') {
+      return `${back}<form class="card fields account-create${key === 'oportunidades' ? ' opportunity-form' : ''}" method="post" action="${path}">
+        <h1>${e(heading)}</h1>${hidden(token, id)}${fields}
+        <div class="account-create-actions"><a class="btn secondary" href="${path}">Cancelar</a>${buttons}</div>
+      </form>`;
+    }
+    return `${back}<form class="card fields" method="post" action="${path}"><h1>${e(heading)}</h1>${hidden(token, id)}${fields}<div class="row">${buttons}</div></form>`;
+  };
+  if (key === 'registros' && !id)
+    return `${back}<form class="card fields" method="post" action="/portal/registros"><h1>${e(create)}</h1>${registration(token)}</form>`;
+  if (plpActive && key === 'clientes' && row && (query.ajuste || !admin)) {
+    return form(
+      'Ajuste de nivel VIP · ' + (row.Cuenta ?? row.Cliente),
+      `<input type="hidden" name="tipo" value="nivel">${select('Nivel VIP', 'nivel', tiers, row.Nivel)}${reason}`,
+      submit('ajuste', admin ? 'Aplicar cambio' : 'Enviar para aprobación'),
+    );
+  }
+  let fields = '';
+  const buttons =
+    submit('guardar', 'Guardar cambios') +
+    (id
+      ? `<button class="danger" name="action" value="eliminar" formnovalidate data-confirm="¿Seguro que deseas eliminar este registro? Esta acción no se puede deshacer." data-confirm-title="Eliminar registro">Eliminar</button>`
+      : '');
+  if (key === 'usuarios') {
+    const options = await store.query('SELECT id,nombre FROM departamentos ORDER BY nombre');
+    const [person] = id
+      ? await store.query('SELECT nombre,email,telefono,rol,departamento_id FROM usuarios WHERE id=?', [id])
+      : [];
+    const assigned = person?.departamento_id ?? (query.departamento ? Number(query.departamento) : null);
+    fields =
+      input('Nombre', 'nombre', person?.nombre) +
+      `<label>Rol<select name="rol"><option value="SOPORTE" ${(person?.rol ?? query.rol ?? 'SOPORTE') === 'SOPORTE' ? 'selected' : ''}>Agente (Soporte)</option><option value="ADMIN" ${(person?.rol ?? query.rol) === 'ADMIN' ? 'selected' : ''}>Administrador</option></select></label>` +
+      input('Correo', 'email', person?.email, 'email') +
+      input('Teléfono', 'telefono', person?.telefono, 'tel', 'maxlength="50"') +
+      (id
+        ? input(
+            'Nueva contraseña · opcional (dejar vacío para conservar)',
+            'password',
+            '',
+            'password',
+            'minlength="8" maxlength="72" autocomplete="new-password"',
+          )
+        : password) +
+      `<label>Departamento<select name="asignado"><option value="">Sin asignar</option>${options.map((o) => `<option value="${o.id}" ${assigned === o.id ? 'selected' : ''}>${e(o.nombre)}</option>`).join('')}</select></label>`;
+  }
+  if (key === 'clientes' || key === 'agentes') {
+    const customer = key === 'clientes';
+    const options = await store.query<AccountAdvisor>(
+      customer
+        ? accountAdvisors
+        : 'SELECT id,nombre FROM departamentos ORDER BY nombre',
+    );
+    const [savedPerson] = id
+      ? await store.query(
+          'SELECT nombre,nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,email,telefono,agente_id,departamento_id FROM usuarios WHERE id=?',
+          [id],
+        )
+      : [];
+    const person = savedPerson ?? attempt?.data;
+    const assigned = customer
+      ? (attempt ? Number(attempt.data.asignado) : (person?.agente_id ?? Number(query.agente)))
+      : (person?.departamento_id ?? (query.departamento ? Number(query.departamento) : null));
+    if (customer) {
+      if (!id) {
+        const error = attempt ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : '';
+        return form(create, error + accountCreationFields(options, assigned, person), submit('guardar', 'Crear cuenta'));
+      }
+      const classification = accountClassification(person, false);
+      const owner = accountOwner(options, assigned);
+      fields = '<div class="form-grid">' +
+        input('Nombre de la cuenta', 'nombre', person?.nombre, 'text', 'required maxlength="180"') +
+        input('Nombre o razón social', 'nombre_empresa', person?.nombre_empresa, 'text', 'maxlength="180"') +
+        `<div class="account-document-row account-document-row-edit">${accountDocumentInputs(person)}</div>` +
+        input('Teléfono de la cuenta', 'telefono', person?.telefono, 'tel', 'maxlength="50"') +
+        '</div>';
+      fields +=
+        `<h2 class="form-divider">Clasificación</h2><div class="form-grid three">${classification}</div>` +
+        '<details class="account-options"><summary>Opciones de cuenta</summary><div class="fields"><div class="form-grid">' +
+        input(
+          'Fuente de contacto',
+          'fuente_contacto',
+          person?.fuente_contacto,
+          'text',
+          'maxlength="100"',
+        ) +
+        owner +
+        input(
+          'Etiquetas',
+          'etiquetas',
+          person?.etiquetas,
+          'text',
+          'maxlength="500" placeholder="VIP, Corporativo, Bogotá"',
+        ) +
+        '</div><h2 class="form-divider">Acceso al portal (opcional)</h2><div class="form-grid">' +
+        input('Correo para ingresar', 'email', person?.email, 'email', 'maxlength="254" autocomplete="off"') +
+        input('Contraseña de acceso', 'password', '', 'password', 'minlength="8" maxlength="72" autocomplete="new-password"') +
+        '</div>';
+      const benefits = plpActive ? await store.query(
+        'SELECT b.id,b.nombre,u.usuario_id FROM beneficios b LEFT JOIN usuario_beneficios u ON b.id=u.beneficio_id AND u.usuario_id=?',
+        [id],
+      ) : [];
+      if (benefits.length)
+        fields +=
+          '<div class="form-divider">Beneficios VIP individuales</div><div class="check-grid">' +
+          benefits
+            .map(
+              (b) =>
+                labeledCheckbox(b.nombre, `name="beneficio_${b.id}"`, Boolean(b.usuario_id)),
+            )
+            .join('') +
+          '</div>';
+      fields += '</div></details>';
+    } else {
+      fields =
+        input('Nombre', 'nombre', person?.nombre) +
+        input('Correo', 'email', person?.email, 'email') +
+        input('Teléfono', 'telefono', person?.telefono, 'tel', 'maxlength="50"') +
+        (id
+          ? input(
+              'Nueva contraseña · opcional (dejar vacío para conservar)',
+              'password',
+              '',
+              'password',
+              'minlength="8" maxlength="72" autocomplete="new-password"',
+            )
+          : password) +
+        `<label>Departamento<select name="asignado"><option value="">Sin asignar</option>${options.map((o) => `<option value="${o.id}" ${assigned === o.id ? 'selected' : ''}>${e(o.nombre)}</option>`).join('')}</select></label>`;
+    }
+  }
+  if (key === 'oportunidades') {
+    const [op] = id
+      ? await store.query(
+          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,
+            DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,
+            DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,
+            DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') creado,${opportunityAge} dias
+            FROM oportunidades o WHERE o.id=?${admin ? '' : ' AND o.asesor_id=?'}`,
+          admin ? [id] : [id, user.id],
+        )
+      : [];
+    if (id && !op) return `${back}<p role="alert">La oportunidad ya no está disponible.</p>`;
+    const accounts = await store.query(
+      "SELECT id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,tax_id FROM usuarios WHERE rol='CLIENTE'" +
+      (admin ? '' : ' AND agente_id=?') + ' ORDER BY nombre,id',
+      admin ? [] : [user.id],
+    );
+    const accountId = Number(attempt ? attempt.data.cliente_id : op?.cliente_id ?? query.cliente);
+    const picker = `<div class="opportunity-account-picker" data-opportunity-account>
+      <label data-account-select-label>Cuenta asociada<select name="cliente_id" required>
+        <option value="">Seleccionar cuenta</option>${accounts.map((account) =>
+          `<option value="${Number(account.id)}" data-name="${e(account.nombre)}" data-nit="${e(account.tax_id)}"${accountId === Number(account.id) ? ' selected' : ''}>${e(account.nombre)}${account.tax_id ? ' · ' + e(account.tax_id) : ''}</option>`,
+        ).join('')}
+      </select></label>
+      <div class="account-picker-enhanced" data-account-picker-ui hidden>
+        <label for="opportunity-account-search">Cuenta asociada</label>
+        <div class="account-picker-controls">
+          <div class="account-picker-search">
+            ${icon('Search')}<input id="opportunity-account-search" type="text" role="combobox" aria-autocomplete="list" aria-controls="opportunity-account-results" aria-expanded="false" autocomplete="off" maxlength="250" placeholder="Buscar por NIT o razón social" disabled><span class="px-chevron" aria-hidden="true"></span>
+          </div>
+          ${admin ? `<button type="button" class="btn secondary" data-open-quick-account aria-label="Crear cuenta" title="Crear cuenta" aria-haspopup="dialog" aria-controls="quick-account">${icon('UserPlus')}</button>` : ''}
+        </div>
+        <div class="account-picker-menu px-menu" hidden>
+          <ul role="listbox" id="opportunity-account-results" aria-label="Cuentas disponibles"></ul>
+          <p data-account-picker-empty hidden>No se encontraron cuentas.</p>
+        </div>
+        <span class="account-picker-status" role="status" data-account-picker-status></span>
+      </div>
+    </div>`;
+    fields = opportunityFields(picker, id, op, attempt);
+    const modal = admin ? quickAccountDialog(token, await store.query<AccountAdvisor>(accountAdvisors)) : '';
+    return form(id ? 'Editar oportunidad' : 'Nueva oportunidad', fields, submit('guardar', id ? 'Guardar cambios' : 'Crear oportunidad')) + modal;
+  }
+  if (key === 'departamentos') fields = input('Departamento', 'nombre', row?.Departamento);
+  if (key === 'registros' && id) {
+    const [req] = await store.query(
+      'SELECT nombre_empresa,nit_cedula,email,telefono,rol_solicitado FROM solicitudes_registro WHERE id=?',
+      [id],
+    );
+    fields =
+      input('Nombre o empresa', 'nombre', req?.nombre_empresa) +
+      select('Perfil', 'rol', ['CLIENTE', 'SOPORTE'], req?.rol_solicitado) +
+      input('NIT o cédula', 'nit', req?.nit_cedula, 'text', 'maxlength="50"') +
+      input('Teléfono', 'telefono', req?.telefono, 'tel', 'maxlength="50"') +
+      input('Correo', 'email', req?.email, 'email');
+  }
+  if (key === 'aprobaciones') {
+    if (id) {
+      fields =
+        `<p>Cliente: <b>${e(row?.Cliente)}</b> · Estado: <b>${e(row?.Estado)}</b></p>` +
+        `<label>Motivo o comentario<textarea name="motivo" required maxlength="500">${e(row?.Motivo)}</textarea></label>`;
+    } else {
+      const customers = await store.query("SELECT id,nombre,email FROM usuarios WHERE rol='CLIENTE' ORDER BY nombre");
+      fields =
+        `<label>Cliente<select required name="cliente"><option value="">Seleccionar cliente</option>${customers.map((c) => `<option value="${c.id}" ${Number(query.cliente) === c.id ? 'selected' : ''}>${e(c.nombre)} · ${e(c.email)}</option>`).join('')}</select></label>` +
+        '<input type="hidden" name="tipo" value="nivel">' +
+        select('Nivel VIP', 'nivel', tiers) +
+        reason;
+    }
+  }
+  if (key === 'auditoria') {
+    fields =
+      (id ? `<p>Evento: <b>${e(row?.Evento)}</b></p>` : input('Evento', 'evento', 'NOTA_ADMIN', 'text', 'required maxlength="60"')) +
+      `<label>Descripción<textarea name="descripcion" required maxlength="255">${e(row?.Descripción)}</textarea></label>`;
+  }
+  if (key === 'catalogo') {
+    const [benefit] = id ? await store.query('SELECT icono FROM beneficios WHERE id=?', [id]) : [];
+    fields =
+      input('Beneficio', 'nombre', row?.Beneficio) +
+      input('Descripción', 'descripcion', row?.Descripción, 'text', 'maxlength="1000"') +
+      input('Icono', 'icono', benefit?.icono, 'text', 'maxlength="100"') +
+      '<b>Niveles incluidos</b>' +
+      tiers
+        .map(
+          (t) =>
+            labeledCheckbox(t, `name="${t}"`, String(row?.Niveles).split(',').includes(t)),
+        )
+        .join('');
+  }
+  if (key === 'noticias')
+    fields =
+      input('Título', 'titulo', row?.Título, 'text', 'required maxlength="180"') +
+      input('Categoría', 'categoria', row?.Categoría, 'text', 'required maxlength="80"') +
+      input('Resumen', 'resumen', row?.Resumen, 'text', 'maxlength="1000"') +
+      `<label>Contenido<textarea name="contenido" required maxlength="15000">${e(row?.Contenido)}</textarea></label>` +
+      select('Estado', 'estado', ['borrador', 'publicado'], row?.Estado);
+  return form(id ? 'Editar · ' + title : create, fields, buttons);
+}

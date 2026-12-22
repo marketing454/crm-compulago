@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+/uploads/
+.local-db/
+.tools/
+.taste-skill/
+*.bak
+*.dump

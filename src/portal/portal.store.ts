@@ -1,0 +1,794 @@
+import { operate, OperationError } from './operations';
+import { DatabaseSessions } from './database-sessions';
+import { readFileSync } from 'node:fs';
+import { ticketScope, updateTicket } from './ticket-actions';
+import { createTransport } from 'nodemailer';
+import { PoolConnection, ResultSetHeader } from 'mysql2/promise';
+import { createHash, randomBytes } from 'node:crypto';
+import { compare, hash } from 'bcryptjs';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
+import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
+import { accountStatuses, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
+import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
+
+export interface User extends RowDataPacket {
+  id: number;
+  nombre: string;
+  email: string | null;
+  rol: string;
+  nivel: string | null;
+  agente_id: number | null;
+}
+
+export interface Ticket extends RowDataPacket {
+  id: number;
+  asunto: string;
+  estado: string;
+  descripcion: string;
+  actualizado_en: string | null;
+}
+
+export interface Benefit extends RowDataPacket {
+  id: number;
+  nombre: string;
+  descripcion: string | null;
+}
+
+const userFields =
+  'id, nombre, email, telefono, tax_id, rol, nivel, agente_id, departamento_id, nivel_proyectado';
+
+export function validPassword(password: string) {
+  return (
+    password.length >= 8 &&
+    /[A-Za-z]/.test(password) &&
+    /\d/.test(password) &&
+    Buffer.byteLength(password) <= 72
+  );
+}
+
+function hashToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export function credentialVersion(passwordHash: string) {
+  return hashToken(passwordHash);
+}
+
+@Injectable()
+export class PortalStore implements OnApplicationShutdown {
+  private readonly logger = new Logger(PortalStore.name);
+  private readonly pool?: Pool;
+
+  constructor() {
+    if (process.env.PLP_DB_NAME && process.env.PLP_DB_USER) {
+      this.pool = createPool({
+        host: process.env.PLP_DB_HOST ?? '127.0.0.1',
+        port: Number(process.env.PLP_DB_PORT ?? 3306),
+        database: process.env.PLP_DB_NAME,
+        user: process.env.PLP_DB_USER,
+        password: process.env.PLP_DB_PASSWORD,
+        connectionLimit: 5,
+        queueLimit: 20,
+        connectTimeout: 3000,
+        dateStrings: true,
+        charset: 'utf8mb4',
+        ...(process.env.PLP_DB_TLS_CA ? { ssl: {
+          ca: readFileSync(process.env.PLP_DB_TLS_CA, 'utf8'),
+          rejectUnauthorized: true,
+          verifyIdentity: true,
+        } } : {}),
+      });
+    }
+  }
+
+  sessions() {
+    if (!this.pool) throw new Error('Configura la base de datos del portal.');
+    return new DatabaseSessions(this.pool);
+  }
+
+  async readiness(withSessions: boolean) {
+    await this.query("SELECT c.documento_cuenta, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
+  }
+
+  async query<T extends RowDataPacket>(sql: string, values: (string | number)[] = []) {
+    if (!this.pool) throw new Error('Configura una base de pruebas en PLP_DB_NAME y PLP_DB_USER.');
+    const [rows] = await this.pool.execute<T[]>(sql, values);
+    return rows;
+  }
+
+  async change(
+    user: Pick<User, 'id' | 'rol' | 'nombre'>,
+    key: string,
+    form: Record<string, unknown>,
+    ip: string,
+  ) {
+    return this.transaction((db) => operate(db, user, key, form, ip));
+  }
+
+  deleteAccounts(user: User, ids: number[], ip: string) {
+    return this.transaction(async (db) => {
+      for (const id of ids) {
+        await operate(db, user, 'clientes', { action: 'eliminar', id: String(id) }, ip);
+      }
+    });
+  }
+
+  async transaction<T>(work: (db: PoolConnection) => Promise<T>) {
+    const connection = await this.pool!.getConnection();
+    try {
+      await connection.beginTransaction();
+      const result = await work(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async byEmail(email: string) {
+    const [user] = await this.query<User & { password: string }>(
+      `SELECT ${userFields}, password FROM usuarios WHERE email = ? LIMIT 1`,
+      [email],
+    );
+    return user;
+  }
+
+  async bySession(id: number, version: string) {
+    const [user] = await this.query<User>(
+      `SELECT ${userFields},(SELECT COUNT(*) FROM notificaciones WHERE usuario_id=usuarios.id AND leido=0) pendientes
+       FROM usuarios WHERE id=? AND SHA2(password,256)=?`,
+      [id, version],
+    );
+    return user;
+  }
+
+  async customer(user: User, id: number) {
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const admin = user.rol === 'ADMIN';
+    const [customer] = await this.query<User>(
+      `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,a.nombre agente,d.nombre departamento
+    FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id LEFT JOIN departamentos d ON d.id=a.departamento_id
+    WHERE c.rol='CLIENTE' AND c.id=? ${admin ? '' : user.rol === 'SOPORTE' ? 'AND c.agente_id=?' : 'AND c.id=?'}`,
+      admin ? [id] : [id, user.id],
+    );
+    return customer;
+  }
+
+  accountContacts(accountId: number) {
+    return this.query<RowDataPacket>(
+      'SELECT id,nombre,telefono,correo,cargo,creado_en FROM cuenta_contactos WHERE cuenta_id=? ORDER BY id ASC',
+      [accountId],
+    );
+  }
+
+  accountPipeline(user: User) {
+    const admin = user.rol === 'ADMIN';
+    return this.query(
+      `SELECT c.id _id,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
+        c.segmento_vertical Segmento,c.tipo_empresa Tipo,c.tipo_cuenta \`Estado de cuenta\`,a.nombre Agente
+      FROM usuarios c
+      LEFT JOIN usuarios a ON a.id=c.agente_id
+      WHERE c.rol='CLIENTE'${admin ? '' : ' AND c.agente_id=?'}
+      ORDER BY c.nombre,c.id`,
+      admin ? [] : [user.id],
+    );
+  }
+
+  updatePipelineAccount(accountId: number, user: User, ip: string, form: Record<string, unknown>) {
+    if (user.rol !== 'ADMIN') throw new OperationError('No tienes permiso para editar esta cuenta.');
+    const field = (key: string, max: number) => {
+      const raw = form[key];
+      const value = typeof raw === 'string' ? raw.trim() : '';
+      if (value.length > max) throw new OperationError('Revisa la longitud de los campos.');
+      return value;
+    };
+    const company = field('nombre_empresa', 180);
+    const nit = field('tax_id', 50);
+    const digit = form.tax_id_dv;
+    const document = accountDocument(nit, digit);
+    const origin = field('origen', 40);
+    const stage = field('tipo_cuenta', 40);
+    const type = field('tipo_empresa', 40);
+    const segment = field('segmento_vertical', 40);
+    const owner = field('asignado', 12);
+    const contactId = field('contacto_id', 12);
+    const name = field('contacto_nombre', 150);
+    const phone = field('contacto_telefono', 50);
+    const email = field('contacto_correo', 254);
+    const role = field('contacto_cargo', 80);
+    if (!company) throw new OperationError('Ingresa el nombre o la razón social.');
+    if (owner && !/^\d+$/.test(owner)) throw new OperationError('Selecciona un propietario válido.');
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new OperationError('Ingresa un correo válido para el contacto.');
+    if (role && !contactRoles.includes(role)) throw new OperationError('Selecciona un cargo válido para el contacto.');
+
+    return this.transaction(async (db) => {
+      const advisor = owner
+        ? (await db.execute<RowDataPacket[]>("SELECT id FROM usuarios WHERE rol='SOPORTE' AND id=? FOR UPDATE", [owner]))[0][0]
+        : undefined;
+      const [[account]] = await db.execute<RowDataPacket[]>(
+        "SELECT nombre,nombre_empresa,tax_id,tipo_cuenta,tipo_empresa,segmento_vertical,agente_id FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
+        [accountId],
+      );
+      if (!account) return { kind: 'missing' } as const;
+      const current = String(account.tipo_cuenta ?? '');
+      if (origin !== current) return { kind: 'conflict' } as const;
+      if (stage && stage !== current && !accountStatuses.includes(stage)) throw new OperationError('Selecciona un estado válido.');
+      if (type && type !== account.tipo_empresa && !companyTypes.includes(type)) throw new OperationError('Selecciona un tipo de empresa válido.');
+      if (segment && segment !== account.segmento_vertical && !verticalSegments.includes(segment)) throw new OperationError('Selecciona un segmento válido.');
+      if (owner && owner !== String(account.agente_id) && !advisor) throw new OperationError('El propietario seleccionado ya no está disponible.');
+      const unchangedDocument = nit === (account.tax_id ?? '') && (digit === undefined || digit === '');
+      if (!document && !unchangedDocument) throw new OperationError(invalidAccountDocumentFields);
+      const [contacts] = await db.execute<RowDataPacket[]>(
+        'SELECT id,nombre,telefono,correo,cargo FROM cuenta_contactos WHERE cuenta_id=? ORDER BY id FOR UPDATE',
+        [accountId],
+      );
+      const [primary, ...otherContacts] = contacts;
+      if (contactId !== String(primary?.id ?? '')) return { kind: 'conflict' } as const;
+
+      const status = stage || current;
+      const changeContact = name !== (primary?.nombre ?? '') || phone !== (primary?.telefono ?? '') ||
+        email !== (primary?.correo ?? '') || Boolean(role && role !== primary?.cargo);
+      const validPrimary = Boolean(name && validContactPhone(phone));
+      const opening = current === 'NUEVO' && status === 'APERTURA';
+      const anotherContact = otherContacts.some((contact) => String(contact.nombre ?? '').trim() && validContactPhone(String(contact.telefono ?? '')));
+      const existingContact = anotherContact || (primary?.nombre?.trim() && validContactPhone(primary.telefono ?? ''));
+      if (opening && !validPrimary && !anotherContact) {
+        throw new OperationError('Completa el nombre y el teléfono del contacto para pasar la cuenta a Apertura.');
+      }
+      if (changeContact && !validPrimary) {
+        throw new OperationError('Ingresa el nombre y un teléfono válido para el contacto.');
+      }
+      if (opening && !existingContact && !(role || contactRoles.includes(primary?.cargo))) {
+        return { kind: 'contact-role-required' } as const;
+      }
+
+      const nextNit = document?.formatted ?? (nit || null);
+      const displayName = !account.nombre || account.nombre === account.nombre_empresa || !account.nombre_empresa ? company : account.nombre;
+      await db.execute(
+        'UPDATE usuarios SET nombre=?,nombre_empresa=?,tax_id=?,tipo_cuenta=?,tipo_empresa=?,segmento_vertical=?,agente_id=? WHERE id=?',
+        [displayName, company, nextNit, status || null, type || null, segment || null, owner || null, accountId],
+      );
+      if (changeContact) {
+        if (primary) {
+          await db.execute('UPDATE cuenta_contactos SET nombre=?,telefono=?,correo=?,cargo=? WHERE id=? AND cuenta_id=?',
+            [name, phone, email || null, role || primary.cargo || null, primary.id, accountId]);
+        } else {
+          await db.execute('INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
+            [accountId, name, phone, email || null, role || null]);
+        }
+      }
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'CLIENTES_GUARDAR', `clientes #${accountId} · edición rápida`, ip],
+      );
+      if (current !== status) {
+        await db.execute(
+          'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+          [user.id, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
+        );
+      }
+      return { kind: 'saved', account: {
+        name: displayName, company, nit: nextNit, status, type, segment,
+        segmentLabel: segmentLabels[segment] ?? (segment.charAt(0) + segment.slice(1).toLocaleLowerCase('es-CO')),
+      } } as const;
+    });
+  }
+
+  moveAccountStatus(accountId: number, from: string, status: string, userId: number, ip: string, form: Record<string, unknown>) {
+    return this.transaction(async (db) => {
+      const [[account]] = await db.execute<RowDataPacket[]>(
+        "SELECT tipo_cuenta FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
+        [accountId],
+      );
+      if (!account) return 'missing';
+      const current = String(account.tipo_cuenta ?? '');
+      if (current === status) return 'saved';
+      if (current !== from) return 'conflict';
+
+      if (current === 'NUEVO' && status === 'APERTURA') {
+        const [contacts] = await db.execute<RowDataPacket[]>(
+          'SELECT id,nombre,telefono,correo,cargo FROM cuenta_contactos WHERE cuenta_id=? ORDER BY id FOR UPDATE',
+          [accountId],
+        );
+        const hasContact = contacts.some((contact) =>
+          String(contact.nombre ?? '').trim() && validContactPhone(String(contact.telefono ?? '')),
+        );
+        if (!hasContact) {
+          const [partial] = contacts;
+          if (!Object.hasOwn(form, 'contacto_nombre')) {
+            return { contact: {
+              nombre: partial?.nombre ?? '',
+              telefono: partial?.telefono ?? '',
+              correo: partial?.correo ?? '',
+              cargo: partial?.cargo ?? '',
+            } };
+          }
+          const field = (key: string) => typeof form[key] === 'string' ? form[key].trim() : '';
+          const name = field('contacto_nombre');
+          const phone = field('contacto_telefono');
+          const email = field('contacto_correo').toLowerCase();
+          const role = field('contacto_cargo');
+          if (!name || name.length > 150) throw new OperationError('Ingresa el nombre del contacto.');
+          if (!validContactPhone(phone)) throw new OperationError('Ingresa un teléfono válido para el contacto.');
+          if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+            throw new OperationError('Ingresa un correo válido para el contacto.');
+          }
+          if (!contactRoles.includes(role)) throw new OperationError('Selecciona el cargo del contacto.');
+
+          if (partial) {
+            await db.execute(
+              'UPDATE cuenta_contactos SET nombre=?,telefono=?,correo=?,cargo=? WHERE id=? AND cuenta_id=?',
+              [name, phone, email || null, role, partial.id, accountId],
+            );
+          } else {
+            await db.execute(
+              'INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
+              [accountId, name, phone, email || null, role],
+            );
+          }
+          const event = partial ? 'CUENTA_CONTACTO_COMPLETAR' : 'CUENTA_CONTACTO_CREAR';
+          await db.execute(
+            'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+            [userId, event, `Cuenta #${accountId} · ${name}`, ip],
+          );
+        }
+      }
+
+      await db.execute('UPDATE usuarios SET tipo_cuenta=? WHERE id=?', [status, accountId]);
+      await db.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [userId, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
+      );
+      return 'saved';
+    });
+  }
+
+  async lookupAccountDocument(document: string) {
+    const [account] = await this.query(
+      "SELECT id, tax_id, COALESCE(NULLIF(nombre_empresa,''), nombre) nombre FROM usuarios WHERE documento_cuenta=?",
+      [document],
+    );
+    if (account) return { kind: 'account', id: account.id, name: account.nombre, nit: account.tax_id, document: accountDocument(account.tax_id) };
+
+    const [opportunity] = await this.query(
+      "SELECT razon_social nombre, contacto, telefono, correo, nit_cc FROM oportunidades WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit_cc,'.',''),' ',''),'-',1)=? ORDER BY actualizado_en DESC,id DESC LIMIT 1",
+      [document],
+    );
+    if (opportunity) {
+      const { nit_cc, ...data } = opportunity;
+      return { kind: 'opportunity', data, document: accountDocument(nit_cc) };
+    }
+
+    const [lead] = await this.query(
+      "SELECT empresa nombre, telefono, email correo, nit FROM leads WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit,'.',''),' ',''),'-',1)=? ORDER BY id DESC LIMIT 1",
+      [document],
+    );
+    if (lead) {
+      const { nit, ...data } = lead;
+      return { kind: 'lead', data, document: accountDocument(nit) };
+    }
+    return { kind: 'none' };
+  }
+
+  async saveAccountContact(
+    user: User,
+    accountId: number,
+    form: Record<string, unknown>,
+    ip: string,
+  ) {
+    const account = await this.customer(user, accountId);
+    if (!account || user.rol === 'CLIENTE') {
+      throw new OperationError('No tienes permiso para modificar los contactos de esta cuenta.');
+    }
+    const action = typeof form.action === 'string' ? form.action : 'guardar';
+    if (action === 'eliminar') {
+      const contactId = Number(form.contact_id || 0);
+      if (!Number.isSafeInteger(contactId) || contactId <= 0) {
+        throw new OperationError('Contacto inválido.');
+      }
+      await this.transaction(async (db) => {
+        await db.execute('DELETE FROM cuenta_contactos WHERE id=? AND cuenta_id=?', [contactId, accountId]);
+        await db.execute(
+          'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+          [user.id, 'CUENTA_CONTACTO_ELIMINAR', `Cuenta #${accountId} · contacto #${contactId}`, ip],
+        );
+      });
+      return 'eliminado';
+    }
+    const name = typeof form.nombre === 'string' ? form.nombre.trim() : '';
+    const phone = typeof form.telefono === 'string' ? form.telefono.trim() : '';
+    const email = typeof form.correo === 'string' ? form.correo.trim().toLowerCase() : '';
+    const role = typeof form.cargo === 'string' ? form.cargo.trim() : '';
+    if (!name || name.length > 150 || phone.length > 50 || email.length > 254 || role.length > 80) {
+      throw new OperationError('Revisa los datos del contacto.');
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new OperationError('Ingresa un correo válido para el contacto.');
+    }
+    await this.transaction(async (db) => {
+      await db.execute(
+        'INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
+        [accountId, name, phone || null, email || null, role || null],
+      );
+      await db.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [user.id, 'CUENTA_CONTACTO_CREAR', `Cuenta #${accountId} · ${name}`.slice(0, 255), ip],
+      );
+    });
+    return 'creado';
+  }
+
+  tickets(
+    user: User,
+    ticketId?: number,
+    customerId?: number,
+    filter?: { agente?: number; departamento?: number },
+  ) {
+    const scope = ticketScope(user);
+    const extraWhere: string[] = [];
+    const extraArgs: number[] = [];
+    if (ticketId !== undefined) {
+      extraWhere.push('t.id=?');
+      extraArgs.push(ticketId);
+    }
+    if (customerId !== undefined) {
+      extraWhere.push('t.usuario_id=?');
+      extraArgs.push(customerId);
+    }
+    if (user.rol === 'ADMIN' && filter?.agente !== undefined) {
+      extraWhere.push('t.soporte_id=?');
+      extraArgs.push(filter.agente);
+    }
+    if (user.rol === 'ADMIN' && filter?.departamento !== undefined) {
+      extraWhere.push('t.departamento_id=?');
+      extraArgs.push(filter.departamento);
+    }
+    return this.query<Ticket>(
+      `SELECT t.*,c.nombre cliente,c.agente_id asesor,c.nivel,a.nombre agente,d.nombre departamento
+      FROM tickets t JOIN usuarios c ON c.id=t.usuario_id
+      LEFT JOIN usuarios a ON a.id=t.soporte_id LEFT JOIN departamentos d ON d.id=t.departamento_id
+      WHERE ${scope.where} ${extraWhere.length ? 'AND ' + extraWhere.join(' AND ') : ''}
+      ORDER BY COALESCE(t.actualizado_en,t.creado_en) DESC,t.id DESC`,
+      [...scope.args, ...extraArgs],
+    );
+  }
+
+  async ticketDetail(user: User, id: number) {
+    const staff = user.rol !== 'CLIENTE';
+    const [posts, attachments, names, agents, departments, templates] = await Promise.all([
+      this.query<RowDataPacket>(
+        'SELECT s.id,s.creado_en,s.contenido,u.nombre,u.rol FROM ticket_seguimiento s JOIN usuarios u ON u.id=s.usuario_id WHERE ticket_id=? ORDER BY s.id',
+        [id],
+      ),
+      this.query<RowDataPacket>(
+        'SELECT a.* FROM ticket_seguimiento_adjuntos a JOIN ticket_seguimiento s ON s.id=a.seguimiento_id WHERE s.ticket_id=?',
+        [id],
+      ),
+      this.query<RowDataPacket>('SELECT filename,original_name FROM ticket_archivos WHERE ticket_id=?', [id]),
+      staff
+        ? this.query<RowDataPacket>("SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre")
+        : [],
+      staff ? this.query<RowDataPacket>('SELECT id,nombre FROM departamentos ORDER BY nombre') : [],
+      staff ? this.templates(user) : [],
+    ]);
+    return { posts, attachments, names, agents, departments, templates };
+  }
+  templates(user: User) {
+    return this.query<RowDataPacket>(
+      'SELECT * FROM respuestas_rapidas WHERE user_id=? OR is_global=1 ORDER BY is_global DESC,nombre',
+      [user.id],
+    );
+  }
+  async saveTemplate(user: User, form: Record<string, unknown>) {
+    const name = String(form.nombre ?? '').trim(),
+      body = String(form.contenido ?? '').trim();
+    const id = Number(form.id || 0),
+      remove = form.action === 'eliminar';
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 0 ||
+      (!id && remove) ||
+      (!remove && (!name || !body || name.length > 120 || body.length > 8000))
+    )
+      return false;
+    const global = user.rol === 'ADMIN' && form.global === 'on' ? 1 : 0;
+    return this.transaction(async (db) => {
+      if (id) {
+        const [rows] = await db.execute<RowDataPacket[]>(
+          'SELECT user_id FROM respuestas_rapidas WHERE id=? FOR UPDATE',
+          [id],
+        );
+        if (!rows.length || (user.rol !== 'ADMIN' && rows[0].user_id !== user.id)) return false;
+        if (remove) await db.execute('DELETE FROM respuestas_rapidas WHERE id=?', [id]);
+        else
+          await db.execute('UPDATE respuestas_rapidas SET nombre=?,contenido=?,is_global=? WHERE id=?', [
+            name,
+            body,
+            global,
+            id,
+          ]);
+      } else
+        await db.execute(
+          'INSERT INTO respuestas_rapidas(user_id,nombre,contenido,is_global) VALUES(?,?,?,?)',
+          [user.id, name, body, global],
+        );
+      return true;
+    });
+  }
+
+  async benefits(user: User) {
+    const [level, individual] = await Promise.all([
+      this.query<Benefit>(
+        'SELECT b.id, b.nombre, b.descripcion FROM beneficios b JOIN beneficios_nivel n ON b.id = n.beneficio_id WHERE n.nivel = ? ORDER BY b.id',
+        [user.nivel ?? 'PLATA'],
+      ),
+      this.query<Benefit>(
+        'SELECT b.id, b.nombre, b.descripcion FROM beneficios b JOIN usuario_beneficios u ON b.id = u.beneficio_id WHERE u.usuario_id = ? ORDER BY b.id',
+        [user.id],
+      ),
+    ]);
+    return [...new Map([...level, ...individual].map((benefit) => [benefit.id, benefit])).values()];
+  }
+
+  moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string) {
+    return this.transaction(async (db) => {
+      const [[record]] = await db.execute<RowDataPacket[]>(
+        'SELECT estado FROM oportunidades WHERE id=?' + (user.rol === 'ADMIN' ? '' : ' AND asesor_id=?') + ' FOR UPDATE',
+        user.rol === 'ADMIN' ? [id] : [id, user.id],
+      );
+      if (!record) return 'missing';
+      if (record.estado === stage) return 'saved';
+      if (record.estado !== origin) return 'conflict';
+      await db.execute('UPDATE oportunidades SET estado=? WHERE id=?', [stage, id]);
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'OPORTUNIDADES_ESTADO', `Oportunidad #${id} · ${record.estado} → ${stage}`, ip],
+      );
+      return 'saved';
+    });
+  }
+
+  async commercialSummary(
+    user: User,
+    filters: { desde?: string; hasta?: string; categoria?: string; ejecutivo?: number } = {},
+  ) {
+    const support = user.rol === 'SOPORTE';
+    const execId = support ? user.id : filters.ejecutivo;
+
+    const opWhere: string[] = [];
+    const opArgs: (number | string)[] = [];
+    if (execId) {
+      opWhere.push('o.asesor_id=?');
+      opArgs.push(execId);
+    }
+    if (filters.desde) {
+      opWhere.push(opportunityCreatedDay + ' >= ?');
+      opArgs.push(filters.desde);
+    }
+    if (filters.hasta) {
+      opWhere.push(opportunityCreatedDay + ' <= ?');
+      opArgs.push(filters.hasta);
+    }
+    if (filters.categoria) {
+      opWhere.push('c.segmento_vertical=?');
+      opArgs.push(filters.categoria);
+    }
+    const opClause = opWhere.length ? 'WHERE ' + opWhere.join(' AND ') : '';
+
+    const acctWhere = ["rol='CLIENTE'"];
+    const acctArgs: (number | string)[] = [];
+    if (execId) {
+      acctWhere.push('agente_id=?');
+      acctArgs.push(execId);
+    }
+    if (filters.categoria) {
+      acctWhere.push('segmento_vertical=?');
+      acctArgs.push(filters.categoria);
+    }
+
+    const [opportunities, accounts, executives] = await Promise.all([
+      this.query<RowDataPacket>(
+        `SELECT o.id,o.cliente_id,o.asesor_id,COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social) razon_social,COALESCE(c.tax_id,NULLIF(o.nit_cc,'')) nit,c.fuente_contacto fuente_cuenta,
+          o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.numero_factura,
+          DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
+          DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
+          ${opportunityAge} dias,
+          COALESCE(c.segmento_vertical,'') categoria,
+          COALESCE(u.nombre,o.asesor_nombre,'Asesor tienda') asesor
+         FROM oportunidades o
+         LEFT JOIN usuarios c ON c.id=o.cliente_id
+         LEFT JOIN usuarios u ON u.id=o.asesor_id
+         ${opClause}
+         ORDER BY o.valor_estimado DESC, o.id DESC`,
+        opArgs,
+      ),
+      this.query<RowDataPacket>(
+        `SELECT id,agente_id,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
+        acctArgs,
+      ),
+      this.query<RowDataPacket>(
+        "SELECT id,nombre,rol FROM usuarios WHERE rol IN ('SOPORTE','ADMIN')" +
+          (support ? ' AND id=?' : '') +
+          ' ORDER BY nombre',
+        support ? [user.id] : [],
+      ),
+    ]);
+    return {
+      filters,
+      opportunities,
+      accounts,
+      executives,
+    };
+  }
+
+  async summary(user: User) {
+    const support = user.rol === 'SOPORTE';
+    const client = user.rol === 'CLIENTE';
+    const [levels, agents] = await Promise.all([
+      client
+        ? []
+        : this.query<RowDataPacket>(
+            "SELECT nivel,COUNT(*) total FROM usuarios WHERE rol='CLIENTE'" +
+              (support ? ' AND agente_id=?' : '') +
+              ' GROUP BY nivel',
+            support ? [user.id] : [],
+          ),
+      user.rol === 'ADMIN'
+        ? this.query<RowDataPacket>("SELECT COUNT(*) total FROM usuarios WHERE rol='SOPORTE'")
+        : [],
+    ]);
+    return { levels, agents: agents[0]?.total ?? 0 };
+  }
+  async saveTicket(
+    user: User,
+    route: string,
+    fields: Record<string, unknown>,
+    files: Parameters<typeof updateTicket>[4],
+    ip: string,
+  ) {
+    const notices: { recipient: number; message: string }[] = [];
+    const id = await this.transaction((db) => updateTicket(db, user, route, fields, files, ip, notices));
+    if (id)
+      for (const notice of notices)
+        await this.mail(notice.recipient, 'Ticket #' + id + ' · ' + notice.message, '/tickets/' + id);
+    return id;
+  }
+
+  async mail(recipient: number, message: string, path: string) {
+    const {
+      PLP_SMTP_HOST: host,
+      PLP_MAIL_FROM: from,
+      PLP_SMTP_USER: user,
+      PLP_SMTP_PASSWORD: pass,
+      PLP_PORTAL_URL: url,
+    } = process.env;
+    if (!host || !from || !url) return;
+    try {
+      const [account] = await this.query<RowDataPacket>('SELECT email FROM usuarios WHERE id=?', [recipient]);
+      if (!account?.email) return;
+      const port = Number(process.env.PLP_SMTP_PORT ?? 587);
+      const smtp = createTransport({
+        host,
+        port,
+        secure: port === 465,
+        requireTLS: port !== 465,
+        auth: user ? { user, pass } : undefined,
+        connectionTimeout: 5000,
+        socketTimeout: 10000,
+      });
+      await smtp.sendMail({
+        from,
+        to: { name: '', address: account.email },
+        subject: 'Compulago VIP · ' + message,
+        text: message + '\n' + new URL(path, url).href,
+      });
+    } catch {
+      this.logger.warn('Falló el envío de correo de soporte. La notificación está disponible en el portal.');
+    }
+  }
+  async updateProfile(id: number, name: string, phone: string, taxId: string) {
+    await this.pool!.execute('UPDATE usuarios SET nombre=?, telefono=?, tax_id=? WHERE id=?', [
+      name,
+      phone || null,
+      taxId || null,
+      id,
+    ]);
+  }
+  async changePassword(id: number, current: string, next: string, ip: string) {
+    if (!validPassword(next)) {
+      throw new OperationError(
+        'La nueva contraseña debe tener al menos 8 caracteres, letras y números (máximo 72 bytes).',
+      );
+    }
+    const [row] = await this.query<RowDataPacket>('SELECT password FROM usuarios WHERE id=?', [id]);
+    const currentHash = String(row?.password ?? '').replace(/^\$2y\$/, '$2b$');
+    if (!currentHash || !(await compare(current, currentHash))) {
+      throw new OperationError('La contraseña actual es incorrecta.');
+    }
+    const nextHash = await hash(next, 12);
+    await this.transaction(async (db) => {
+      const [result] = await db.execute<ResultSetHeader>('UPDATE usuarios SET password=? WHERE id=? AND BINARY password=?', [nextHash, id, row.password]);
+      if (result.affectedRows !== 1) throw new OperationError('La contraseña cambió. Vuelve a iniciar sesión.');
+      await db.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [id, 'PASSWORD_CHANGE', 'Usuario actualizó su contraseña desde el perfil.', ip],
+      );
+    });
+    return credentialVersion(nextHash);
+  }
+  async createPasswordReset(email: string, ip: string) {
+    if (!process.env.PLP_SMTP_HOST || !process.env.PLP_MAIL_FROM || !process.env.PLP_PORTAL_URL) return;
+    const user = await this.byEmail(email.toLowerCase());
+    if (!user) return;
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = hashToken(rawToken);
+    await this.transaction(async (db) => {
+      await db.execute('UPDATE password_resets SET used_at=NOW() WHERE user_id=? AND used_at IS NULL', [
+        user.id,
+      ]);
+      await db.execute(
+        'INSERT INTO password_resets (user_id, token_hash, expires_at, ip_address) VALUES (?, ?, NOW() + INTERVAL 30 MINUTE, ?)',
+        [user.id, tokenHash, ip],
+      );
+      await db.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [user.id, 'PASSWORD_RESET_REQUEST', 'Solicitud de restablecimiento de contraseña.', ip],
+      );
+    });
+    await this.mail(user.id, 'Restablece tu contraseña (válido por 30 minutos)', '/restablecer-clave/' + rawToken);
+  }
+  async findValidReset(rawToken: string) {
+    if (!/^[a-f0-9]{64}$/.test(rawToken)) return undefined;
+    const [row] = await this.query<RowDataPacket>(
+      'SELECT r.id, r.user_id, u.email, u.nombre FROM password_resets r JOIN usuarios u ON u.id=r.user_id WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at > NOW() LIMIT 1',
+      [hashToken(rawToken)],
+    );
+    return row;
+  }
+  async completePasswordReset(rawToken: string, next: string, ip: string) {
+    if (!/^[a-f0-9]{64}$/.test(rawToken)) {
+      throw new OperationError('El enlace de restablecimiento no es válido o ya expiró.');
+    }
+    if (!validPassword(next)) {
+      throw new OperationError(
+        'La nueva contraseña debe tener al menos 8 caracteres, letras y números (máximo 72 bytes).',
+      );
+    }
+    const nextHash = await hash(next, 12);
+    await this.transaction(async (db) => {
+      const [rows] = await db.execute<RowDataPacket[]>(
+        'SELECT id, user_id FROM password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at > NOW() FOR UPDATE',
+        [hashToken(rawToken)],
+      );
+      if (!rows.length) {
+        throw new OperationError('El enlace de restablecimiento no es válido o ya expiró.');
+      }
+      const { id, user_id } = rows[0];
+      await db.execute('UPDATE usuarios SET password=? WHERE id=?', [nextHash, user_id]);
+      await db.execute('UPDATE password_resets SET used_at=NOW() WHERE id=?', [id]);
+      await db.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [user_id, 'PASSWORD_RESET', 'Contraseña restablecida mediante enlace temporal.', ip],
+      );
+    });
+  }
+  async audit(id: number, event: 'LOGIN' | 'LOGOUT', ip: string) {
+    try {
+      await this.pool?.execute(
+        'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
+        [id, event, event === 'LOGIN' ? 'Usuario inició sesión correctamente.' : 'Usuario cerró sesión.', ip],
+      );
+    } catch {
+      this.logger.warn(`No se pudo registrar el evento ${event}.`);
+    }
+  }
+
+  async onApplicationShutdown() {
+    await this.pool?.end();
+  }
+}

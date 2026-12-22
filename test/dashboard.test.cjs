@@ -1,0 +1,114 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { commercialDashboard } = require('../dist/portal/portal.views');
+const data = { filters: { categoria: 'SALUD', ejecutivo: 3 }, opportunities: [], accounts: [], executives: [] };
+
+test('los períodos rápidos conservan el alcance comercial y usan fechas completas', () => {
+  const html = commercialDashboard({ rol: 'ADMIN', nombre: 'Ana', id: 2 }, data);
+  const links = [...html.matchAll(/href="([^\"]+)"[^>]*>(Este mes|Este trimestre|Todo el historial)<\/a>/g)];
+  assert.equal(links.length, 3);
+  for (const [, href, label] of links) {
+    const url = new URL(href.replaceAll('&amp;', '&'), 'http://localhost');
+    assert.equal(url.searchParams.get('categoria'), 'SALUD');
+    assert.equal(url.searchParams.get('ejecutivo'), '3');
+    if (label === 'Todo el historial') assert.equal(url.searchParams.has('desde'), false);
+    else {
+      assert.match(url.searchParams.get('desde'), /^\d{4}-\d{2}-01$/);
+      assert.match(url.searchParams.get('hasta'), /^\d{4}-\d{2}-\d{2}$/);
+      assert.ok(url.searchParams.get('desde') <= url.searchParams.get('hasta'));
+    }
+  }
+});
+
+test('el gráfico vacío conserva valores cero y la tabla accesible sin JavaScript', () => {
+  const html = commercialDashboard({ rol: 'SOPORTE', nombre: '<Ana>', id: 3 }, data);
+  assert.doesNotMatch(html, /NaN|Infinity/);
+  assert.match(html, /0 oportunidades abiertas/);
+  assert.equal((html.match(/class="co-stage"[^>]*>.*?style="width:0%"/g) || []).length, 5);
+  assert.match(html, /id="stage-table" tabindex="0"/);
+  assert.doesNotMatch(html, /id="bi-ejecutivo"/);
+});
+
+test('el ranking ordena el forecast activo y conserva los filtros en sus enlaces', () => {
+  const html = commercialDashboard({ rol: 'ADMIN', nombre: 'Ana', id: 2 }, {
+    filters: { categoria: 'SALUD', desde: '2026-12-01', hasta: '2026-12-15' },
+    accounts: [],
+    executives: [{ id: 3, nombre: 'Laura', rol: 'SOPORTE' }, { id: 4, nombre: 'Carlos', rol: 'SOPORTE' }],
+    opportunities: [
+      { asesor_id: 3, estado: 'COTIZADA', valor_estimado: 20 },
+      { asesor_id: 4, estado: 'NUEVA', valor_estimado: 80 },
+      { asesor_id: 3, estado: 'GANADA', valor_estimado: 500 },
+    ],
+  });
+  const ranking = html.match(/<ol class="co-ranking">([\s\S]*?)<\/ol>/)[1];
+  assert.ok(ranking.indexOf('Carlos') < ranking.indexOf('Laura'));
+  assert.match(ranking, /aria-valuenow="80"/);
+  assert.match(ranking, /aria-valuenow="20"/);
+  const link = ranking.match(/href="([^\"]+)"/)[1].replaceAll('&amp;', '&');
+  const query = new URL(link, 'http://localhost').searchParams;
+  assert.equal(query.get('ejecutivo'), '4');
+  assert.equal(query.get('categoria'), 'SALUD');
+  assert.equal(query.get('desde'), '2026-12-01');
+  assert.equal(query.get('hasta'), '2026-12-15');
+});
+
+test('las prioridades distinguen vencidos, hoy y siete días sin incluir negocios cerrados', () => {
+  const { commercialPriorities } = require('../dist/portal/commercial-priorities');
+  const groups = commercialPriorities([
+    { id: 1, estado: 'NUEVA', fecha_cierre: '2026-12-14', valor_estimado: 20 },
+    { id: 2, estado: 'COTIZADA', fecha_cierre: '2026-12-15', probabilidad: 'ALTA', valor_estimado: 30 },
+    { id: 3, estado: 'NUEVA', fecha_cierre: '2026-12-22', valor_estimado: 40 },
+    { id: 4, estado: 'NUEVA', fecha_cierre: '2026-12-23', valor_estimado: 50 },
+    { id: 5, estado: 'GANADA', fecha_cierre: '2026-12-01', probabilidad: 'ALTA' },
+    { id: 6, estado: 'PERDIDA', fecha_cierre: '2026-12-01' },
+    { id: 7, estado: 'ABANDONADA', fecha_cierre: '2026-12-01' },
+    { id: 8, estado: 'NUEVA', fecha_cierre: null, valor_estimado: 100 },
+    { id: 9, estado: 'NUEVA', fecha_cierre: '2026-02-30', valor_estimado: 10 },
+  ], '2026-12-15');
+  const ids = (key) => groups.find((group) => group.key === key).items.map((item) => item.id);
+  assert.deepEqual(ids('all'), [1, 2, 3, 4, 8, 9]);
+  assert.deepEqual(ids('overdue'), [1]);
+  assert.deepEqual(ids('week'), [2, 3]);
+  assert.deepEqual(ids('high'), [2]);
+  assert.equal(groups[0].items.at(-1).days, null);
+});
+
+
+test('la cola escapa cuentas y la nueva hoja de estilos solo se carga en el tablero comercial', () => {
+  const { authenticatedPage } = require('../dist/portal/portal.views');
+  const admin = { id: 2, rol: 'ADMIN', nombre: 'Ana', pendientes: 0 };
+  const content = commercialDashboard(admin, {
+    ...data,
+    opportunities: [{ id: 10, estado: 'NUEVA', razon_social: '<script>alert(1)</script>', fecha_cierre: null, valor_estimado: 0 }],
+  });
+  const queue = content.match(/id="prioridades"([\s\S]*?)<\/section>/)[1];
+  assert.doesNotMatch(queue, /<script>/);
+  assert.match(queue, /&lt;script&gt;/);
+  assert.match(queue, /Sin fecha/);
+  assert.match(authenticatedPage('Tablero', admin, 'token', content, '/dashboard'), /href="\/public\/dashboard.css"/);
+  assert.doesNotMatch(authenticatedPage('Perfil', admin, 'token', '', '/perfil'), /href="\/public\/dashboard.css"/);
+});
+test('el embudo de forecast incluye seis etapas y conserva las oportunidades históricas', () => {
+  const { forecastPipeline } = require('../dist/portal/portal.views');
+  const { opportunityListScope } = require('../dist/portal/sections');
+  const user = { id: 3, rol: 'SOPORTE' };
+  const html = forecastPipeline(user, {
+    filters: { desde: '2026-01-01', categoria: 'SALUD' },
+    executives: [],
+    opportunities: [
+      { id: 1, estado: 'ES', razon_social: 'Estudio activo', fuente_cuenta: 'Referido', valor_estimado: 100 },
+      { id: 2, estado: 'COTIZADA', razon_social: 'Cotización histórica', valor_estimado: 200 },
+      { id: 3, estado: 'GANADA', razon_social: 'Venta histórica', valor_estimado: 300 },
+      { id: 4, estado: 'PERDIDA', razon_social: 'Oportunidad perdida', valor_estimado: 400 },
+    ],
+  }, 'token');
+  assert.deepEqual([...html.matchAll(/data-account-stage="([^"]*)"/g)].map((match) => match[1]), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
+  assert.match(html, /data-account-stage="ES"[\s\S]*?data-stage-amount>\$300[\s\S]*?name="origen" value="COTIZADA"/);
+  assert.match(html, /<dt>Fuente de la cuenta<\/dt><dd[^>]*>Referido/);
+  assert.match(html, /data-account-stage="F"[\s\S]*?Venta histórica/);
+  assert.match(html, /data-account-stage="PERDIDA"[\s\S]*?Oportunidad perdida/);
+  assert.match(html, /\/portal\/oportunidades\?desde=2026-01-01&amp;categoria=SALUD&amp;etapa=PERDIDA/);
+  assert.deepEqual(opportunityListScope(user, { etapa: 'PERDIDA' }), {
+    where: 'WHERE o.asesor_id=? AND o.estado IN (?,?)', params: [3, 'PERDIDA', 'ABANDONADA'],
+  });
+});

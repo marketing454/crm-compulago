@@ -1,0 +1,124 @@
+export const opportunitySolutions = [
+  'Server',
+  'Computadores',
+  'Impresión',
+  'Protección energética',
+  'CCTV / Seguridad modular',
+  'Software',
+  'Video / Imagen',
+] as const;
+
+export const opportunityStages = {
+  ES: 'Estudio',
+  POC: 'Por orden de compra',
+  CO: 'Con orden de compra',
+  PF: 'Por facturar',
+  F: 'Facturado',
+} as const;
+
+export const opportunityWorkflow = { ...opportunityStages, PERDIDA: 'Perdido' } as const;
+export type OpportunityStage = keyof typeof opportunityWorkflow;
+
+export const forecastStageStates: Record<OpportunityStage, string[]> = {
+  ES: ['ES', 'NUEVA', 'EN SEGUIMIENTO', 'COTIZADA'],
+  POC: ['POC'],
+  CO: ['CO'],
+  PF: ['PF'],
+  F: ['F', 'GANADA'],
+  PERDIDA: ['PERDIDA', 'ABANDONADA'],
+};
+
+export function isOpportunityWorkflowStage(value: string): value is OpportunityStage {
+  return Object.hasOwn(opportunityWorkflow, value);
+}
+
+export const legacyOpportunityStates = ['NUEVA', 'EN SEGUIMIENTO', 'COTIZADA', 'GANADA', 'PERDIDA', 'ABANDONADA'];
+export const opportunityStates = [...Object.keys(opportunityStages), ...legacyOpportunityStates];
+
+export function isOpportunityStage(value: string): value is keyof typeof opportunityStages {
+  return Object.hasOwn(opportunityStages, value);
+}
+
+export function opportunityStateLabel(value: string) {
+  return value === 'PERDIDA' ? opportunityWorkflow.PERDIDA : isOpportunityStage(value) ? value + ' — ' + opportunityStages[value] : value;
+}
+
+const publicSolutions: Record<string, string> = {
+  'SERVER Y ALMACENAMIENTO': 'Server',
+  COMPUTO: 'Computadores',
+  IMPRESION: 'Impresión',
+  'RESPALDO ENERGETICO': 'Protección energética',
+  LICENCIAMIENTO: 'Software',
+  'IMAGEN Y VIDEO': 'Video / Imagen',
+};
+
+export function savedOpportunitySolutions(lines: unknown) {
+  return String(lines ?? '').split(',').map((line) => line.trim()).filter(Boolean);
+}
+
+export function editableOpportunitySolution(line: string) {
+  return publicSolutions[line] ?? line;
+}
+
+const plainDecimal = '[0-9]{1,13}\\.[0-9]{1,2}';
+const pesos = '(?:[0-9]{1,13}|[1-9][0-9]{0,2}(?:\\.[0-9]{3}){1,3}|[1-9](?:\\.[0-9]{3}){4})';
+export const opportunityAmountPattern = `(?:${pesos}(?:,[0-9]{1,2})?|${plainDecimal})`;
+const validOpportunityAmount = new RegExp('^' + opportunityAmountPattern + '$');
+const canonicalDecimal = new RegExp('^' + plainDecimal + '$');
+
+export function parseOpportunityAmount(text: string) {
+  if (!validOpportunityAmount.test(text)) return;
+  if (canonicalDecimal.test(text)) return text;
+  return text.replaceAll('.', '').replace(',', '.');
+}
+
+export function formatOpportunityAmount(text: string) {
+  const parsed = parseOpportunityAmount(text);
+  if (parsed === undefined) return text;
+  const [integer, cents] = parsed.split('.');
+  const grouped = integer.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return cents ? grouped + ',' + cents : grouped;
+}
+
+export function opportunityToday(now = new Date()) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota' }).format(now);
+}
+
+// Both dates are calendar dates in Colombia. UNIX_TIMESTAMP respects the DB session time zone.
+export const opportunityCreatedDay = "DATE(DATE_ADD('1970-01-01 00:00:00', INTERVAL (UNIX_TIMESTAMP(o.creado_en) - 18000) SECOND))";
+export const opportunityAge = `DATEDIFF(DATE(UTC_TIMESTAMP() - INTERVAL 5 HOUR), ${opportunityCreatedDay})`;
+
+const probabilities = {
+  ALTA: 'Alta',
+  MEDIA: 'Media',
+  BAJA: 'Baja',
+  PERDIDA: 'Perdida',
+} as const;
+
+export function opportunityProbability(age: unknown) {
+  if (age == null || !Number.isFinite(Number(age))) return null;
+  const days = Math.max(0, Number(age));
+  const code = days <= 15 ? 'ALTA' : days <= 30 ? 'MEDIA' : days <= 60 ? 'BAJA' : 'PERDIDA';
+  return { days, code, label: probabilities[code] };
+}
+
+export function isWonOpportunity(state: unknown) {
+  return state === 'F' || state === 'GANADA';
+}
+
+const wonStates = ['F', 'GANADA'];
+export const closedOpportunityStates = [...wonStates, 'ABANDONADA', 'PERDIDA'];
+export const opportunityGroups = {
+  abiertas: { label: 'Abiertas', states: closedOpportunityStates, exclude: true },
+  ganadas: { label: 'Ganadas', states: wonStates, exclude: false },
+  abandonadas: { label: 'Abandonadas', states: ['ABANDONADA'], exclude: false },
+  perdidas: { label: 'Perdidas', states: ['PERDIDA'], exclude: false },
+};
+
+export function isOpportunityGroup(value: string): value is keyof typeof opportunityGroups {
+  return Object.hasOwn(opportunityGroups, value);
+}
+
+export function isOpenOpportunity(state: unknown) {
+  return !closedOpportunityStates.includes(String(state));
+}

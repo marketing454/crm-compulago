@@ -1,0 +1,1360 @@
+import { commercialPriorities } from './commercial-priorities';
+import { icons } from 'lucide';
+import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
+import { User, Ticket, Benefit, PortalStore } from './portal.store';
+import {
+  accountStatuses,
+  companyTypes,
+  contactRoles,
+  isClosed,
+  ModuleGroup,
+  visibleModuleGroups,
+  ModuleSubItem,
+  segmentLabels,
+  sections,
+  states,
+  verticalSegments,
+} from './sections';
+import {
+  editableOpportunitySolution, isOpenOpportunity, isOpportunityStage, isWonOpportunity,
+  forecastStageStates, opportunityGroups, opportunityProbability, opportunityStateLabel, opportunityStates, opportunityWorkflow, savedOpportunitySolutions,
+} from './opportunities';
+
+export function escapeHtml(value: unknown) {
+  const entities: Record<string, string> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  };
+  return String(value ?? '').replace(/[&<>"']/g, (c) => entities[c]);
+}
+const e = escapeHtml;
+const money = (n: number) => '$' + Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 });
+export function icon(name: string) {
+  const paths = icons[name as keyof typeof icons];
+  return `<svg class="icon" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">${paths
+    .map(
+      ([tag, attrs]) =>
+        `<${tag} ${Object.entries(attrs)
+          .map(([k, v]) => `${k}="${v}"`)
+          .join(' ')}/>`,
+    )
+    .join('')}</svg>`;
+}
+export function checkbox(attributes: string, checked = false) {
+  return `<span class="task-checkbox"><input type="checkbox" ${attributes}${checked ? ' checked' : ''}><span class="task-checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path class="task-checkbox-check" pathLength="1" d="M5 12.5L10 17.5L19 7.5"/><path class="task-checkbox-mixed" d="M5 12h14"/></svg></span></span>`;
+}
+
+export function labeledCheckbox(label: string, attributes: string, checked = false, className = 'check') {
+  return `<label class="${className} task-checkbox-label">${checkbox(attributes, checked)}<span class="task-checkbox-text"><span>${e(label)}</span></span></label>`;
+}
+
+export function page(title: string, content: string, commercial = false) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)} · CRM Compulago Corporativo</title><link rel="stylesheet" href="/public/portal.css">${commercial ? '<link rel="stylesheet" href="/public/dashboard.css">' : ''}<link rel="stylesheet" href="/public/portal-select.css"><link rel="stylesheet" href="/public/portal-date.css"><script defer src="/public/portal.js"></script><script defer src="/public/portal-select.js"></script><script defer src="/public/portal-date.js"></script></head><body>${content}</body></html>`;
+}
+const logo = '<img class="logo" src="/public/logo.png" alt="Compulago">';
+const csrf = (token: string) => `<input type="hidden" name="csrf" value="${e(token)}">`;
+export function loginPage(token: string, error = '', notice = '') {
+  return page(
+    'Ingreso',
+    `<main class="signin">
+      <section class="cover" aria-labelledby="crm-title">
+        <img class="cover-photo" src="/public/crm-equipo-comercial.webp" width="1440" height="960" alt="">
+        ${logo}
+        <div class="cover-copy">
+          <h1 id="crm-title">CRM Compulago <span>Corporativo</span></h1>
+          <p>Gestiona cuentas corporativas y da seguimiento a tus oportunidades comerciales.</p>
+        </div>
+      </section>
+      <section class="access" aria-labelledby="signin-title">
+        <form method="post" action="/login">
+          <h2 id="signin-title">Bienvenido de nuevo</h2>
+          <p>Ingresa con tu cuenta corporativa.</p>
+          ${notice ? `<p class="notice" role="status">${e(notice)}</p>` : ''}${error ? `<p role="alert">${e(error)}</p>` : ''}${csrf(token)}
+          <label>Correo electrónico<input name="email" type="email" placeholder="nombre@empresa.com" required autocomplete="username" maxlength="254"></label>
+          <label>Contraseña<span class="password"><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña" maxlength="256"><button type="button" aria-label="Mostrar contraseña" id="show">${icon('Eye')}</button></span></label>
+          <button>Ingresar al CRM ${icon('ArrowRight')}</button>
+          <a href="/olvide-clave">¿Olvidaste tu contraseña?</a>
+          <a href="/registro">Solicitar acceso</a>
+          <a href="/contacto">Contacto comercial</a>
+        </form>
+      </section>
+    </main>`,
+  );
+}
+export function forgotPasswordPage(token: string, sent = false, error = '') {
+  return page(
+    'Recuperar contraseña',
+    `<main class="registration"><a href="/login">← Volver al ingreso</a><form class="card fields" method="post" action="/olvide-clave"><h1>Recuperar contraseña</h1>${error ? `<p role="alert">${e(error)}</p>` : ''}${
+      sent
+        ? '<p class="notice" role="status">Si el correo está registrado, enviamos un enlace para restablecer tu contraseña (válido por 30 minutos).</p>'
+        : `<p>Ingresa el correo de tu cuenta y te enviaremos un enlace seguro para definir una nueva contraseña.</p>${csrf(token)}<label>Correo electrónico<input name="email" type="email" placeholder="nombre@empresa.com" required autocomplete="email" maxlength="254"></label><button>${icon('Mail')}Enviar enlace de recuperación</button>`
+    }</form></main>`,
+  );
+}
+export function resetPasswordPage(
+  token: string,
+  resetToken: string,
+  valid: boolean,
+  error = '',
+  email = '',
+) {
+  return page(
+    'Restablecer contraseña',
+    `<main class="registration"><a href="/login">← Volver al ingreso</a><form class="card fields" method="post" action="/restablecer-clave/${e(resetToken)}"><h1>Definir nueva contraseña</h1>${error ? `<p role="alert">${e(error)}</p>` : ''}${
+      !valid
+        ? '<p role="alert">Este enlace de restablecimiento no es válido o ya expiró.</p><a class="btn" href="/olvide-clave">Solicitar un nuevo enlace</a>'
+        : `<p>Cuenta: <b>${e(email)}</b></p>${csrf(token)}<label>Nueva contraseña · mínimo 8 caracteres con letras y números<input name="nueva" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><label>Confirmar nueva contraseña<input name="confirmar" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><button>${icon('KeyRound')}Guardar nueva contraseña</button>`
+    }</form></main>`,
+  );
+}
+export function comingSoonPage(group: ModuleGroup, item: ModuleSubItem) {
+  const siblings = (group.items ?? [])
+    .filter((sub) => !sub.sidebar)
+    .map(
+      (sub) =>
+        `<a class="soon-item ${sub.href === item.href ? 'active' : ''}" href="${sub.href}"><i>${icon(sub.icon)}</i><div><strong>${e(sub.label)}</strong><small>${e(sub.description)}</small></div><span class="soon-tag">Próximamente</span></a>`,
+    )
+    .join('');
+  const back = isPlpHibernating() ? '/dashboard' : '/plp';
+  const backLabel = isPlpHibernating() ? 'Ir al dashboard' : 'Ir a PLP';
+  return `<section class="soon-wrap"><article class="card soon-hero"><div class="soon-badge">${icon('Clock')}Próximamente</div><div class="soon-icon">${icon(item.icon)}</div><h1>${e(item.label)}</h1><p>${e(item.description)}</p><p class="soon-meta">Módulo perteneciente a <b>${e(group.label)}</b>. ${e(group.description)}</p><div class="soon-actions"><a class="btn" href="${back}">${icon('ArrowLeft')}${backLabel}</a></div></article>${siblings ? `<section class="soon-list"><h2>Vistas planificadas en ${e(group.label)}</h2><div class="soon-grid">${siblings}</div></section>` : ''}</section>`;
+}
+
+export function plpHibernationPage() {
+  return `<section class="soon-wrap plp-hibernation" aria-labelledby="plp-hibernation-title">
+    <article class="card soon-hero">
+      <div class="soon-icon" aria-hidden="true">${icon('LockKeyhole')}</div>
+      <h1 id="plp-hibernation-title">PLP en hibernación</h1>
+      <p>El módulo está temporalmente deshabilitado. Volverá a estar disponible cuando se reactive.</p>
+      <div class="soon-actions"><a class="btn" href="/dashboard">${icon('ArrowLeft')}Volver al dashboard</a></div>
+    </article>
+  </section>`;
+}
+
+const roles: Record<string, string> = { ADMIN: 'Administrador', SOPORTE: 'Soporte', CLIENTE: 'Cliente VIP' };
+export function authenticatedPage(
+  title: string,
+  user: User,
+  token: string,
+  content: string,
+  path: string,
+  toast?: { text: string; tone: 'ok' | 'info' | 'warn' },
+) {
+  const client = user.rol === 'CLIENTE';
+  const admin = user.rol === 'ADMIN';
+  const plpActive = !isPlpHibernating();
+  const commercial = !client && path === '/dashboard';
+  const visibleGroups = visibleModuleGroups(user);
+  const relatedGroups: Record<string, ModuleGroup['key']> = {
+    '/portal/agentes': 'usuarios',
+    '/portal/departamentos': 'usuarios',
+    '/portal/registros': admin ? 'usuarios' : 'plp',
+    '/portal/auditoria': 'usuarios',
+  };
+  const relatedKey = path.startsWith('/clientes/') && !client ? 'cuentas' : relatedGroups[path];
+  const activeGroup = visibleGroups.find((group) =>
+    group.key === relatedKey || group.href === path || group.items?.some((item) => item.href === path),
+  ) ?? (plpActive ? visibleGroups.find((group) => group.key === 'plp') : undefined) ?? visibleGroups[0];
+  const breadcrumb = !plpActive && (path === '/tickets' || path.startsWith('/tickets/')) ? 'Tickets' : activeGroup.label;
+  const contextLink = (href: string, name: string, symbol: string) =>
+    `<a href="${e(href)}"${path === href ? ' aria-current="page"' : ''}>${icon(symbol)}<span>${e(name)}</span></a>`;
+  const sidebarLink = (href: string, label: string, symbol: string, active = '') =>
+    `<a class="crm-nav-link" href="${e(href)}" aria-label="${e(label)}" data-tip="${e(label)}"${active ? ` aria-current="${active}"` : ''}>${icon(symbol)}<span>${e(label)}</span></a>`;
+  const sidebarItems = visibleGroups.filter((group) => group.key !== 'configuracion').map((group) => {
+    const children = group.items?.filter((item) => item.sidebar) ?? [];
+    const childActive = children.some((item) => item.href === path);
+    const current = group.href === path ? 'page' : group === activeGroup && !childActive ? 'location' : '';
+    const groupLink = sidebarLink(group.href, group.label, group.icon, current);
+    if (!children.length) return `<li>${groupLink}</li>`;
+
+    const expanded = group === activeGroup;
+    const listId = 'sidebar-' + group.key;
+    return `<li>
+      <div class="crm-nav-row${childActive ? ' crm-nav-parent' : ''}">
+        ${groupLink}
+        <button type="button" class="crm-nav-toggle" aria-label="Submenú de ${e(group.label)}" aria-expanded="${expanded}" aria-controls="${listId}">${icon('ChevronDown')}</button>
+      </div>
+      <ul class="crm-nav-children" id="${listId}"${expanded ? '' : ' hidden'}>${children.map((item) => `<li>${sidebarLink(item.href, item.label, item.icon, path === item.href ? 'page' : '')}</li>`).join('')}</ul>
+    </li>`;
+  }).join('');
+  const settings = visibleGroups.find((group) => group.key === 'configuracion')!;
+  const settingsLink = sidebarLink(settings.href, settings.label, settings.icon, path === settings.href ? 'page' : '');
+  const userSections = sections(user);
+  const ticketsLink = contextLink('/tickets', client ? 'Mis tickets' : 'Tickets', 'Ticket');
+  const plpLinks = plpActive ?
+    contextLink('/plp', 'Resumen PLP', 'Crown') +
+    ticketsLink +
+    (client
+      ? contextLink('/clientes/' + user.id, 'Mi ficha VIP', 'ContactRound') +
+        contextLink('/beneficios', 'Mis beneficios', 'Gift')
+      : '') +
+    [...plpSections, ...(!admin && !client ? ['registros'] : [])]
+      .filter((key) => Object.hasOwn(userSections, key))
+      .map((key) => contextLink('/portal/' + key, userSections[key].title, userSections[key].icon))
+      .join('') : '';
+  const usuariosLinks = admin
+    ? contextLink('/portal/usuarios', 'Todos los usuarios', 'Users') +
+      contextLink('/portal/usuarios?rol=ADMIN', 'Administradores', 'ShieldCheck') +
+      contextLink('/portal/usuarios?rol=SOPORTE', 'Agentes', 'Headset') +
+      contextLink('/portal/departamentos', 'Departamentos', 'Building2') +
+      contextLink('/portal/registros', 'Solicitudes de acceso', 'UserPlus') +
+      contextLink('/portal/auditoria', 'Auditoría', 'History')
+    : '';
+  const contextual: Partial<Record<ModuleGroup['key'], string>> = {
+    plp: plpLinks,
+    usuarios: usuariosLinks,
+  };
+  const contextLinks = contextual[activeGroup.key];
+  const secondaryNav = contextLinks
+    ? `<nav class="module-links" aria-label="Accesos de ${e(activeGroup.label)}">${contextLinks}</nav>`
+    : '';
+  const initials = user.nombre
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => s[0])
+    .join('')
+    .toUpperCase();
+  const initialToast = toast
+    ? `<div class="toast ${toast.tone}" role="status">${icon(toast.tone === 'warn' ? 'CircleAlert' : toast.tone === 'info' ? 'Info' : 'CircleCheck')}<span>${e(toast.text)}</span><button type="button" class="toast-close" aria-label="Cerrar notificación">${icon('X')}</button></div>`
+    : '';
+  const allFinderLinks =
+    visibleGroups.flatMap((group) => [
+      contextLink(group.href, group.label, group.icon),
+      ...(group.items ?? []).map((item) => contextLink(item.href, item.label, item.icon)),
+    ]).join('') +
+    usuariosLinks +
+    (client && !user.agente_id ? '' : newTicket) +
+    (!client
+      ? contextLink('/portal/oportunidades?nuevo=1', 'Nueva oportunidad', 'Target') +
+        contextLink('/tickets/plantillas', 'Respuestas rápidas', 'ContactRound')
+      : '') +
+    (admin
+      ? contextLink('/portal/clientes?nuevo=1', 'Crear cuenta', 'Building2') +
+        contextLink('/portal/usuarios?nuevo=1', 'Crear usuario', 'UserPlus')
+      : '') +
+    (plpActive ? plpLinks : ticketsLink +
+      (user.rol === 'SOPORTE' ? contextLink('/portal/registros', 'Solicitudes de acceso', 'UserPlus') : ''));
+  return page(
+    title,
+    `<aside id="menu" class="crm-sidebar">
+      <div class="crm-sidebar-head"><a href="/dashboard" aria-label="Compulago" class="brand">${logo}</a><button class="sidebar-control" id="fold" type="button" aria-label="Contraer menú lateral" aria-controls="menu">${icon('PanelLeftClose')}</button></div>
+      <nav class="crm-navigation" aria-label="Módulos principales"><ul>${sidebarItems}</ul></nav>
+      <div class="crm-sidebar-foot">
+        ${settingsLink}
+        <form method="post" action="/logout">${csrf(token)}<button class="crm-nav-link" aria-label="Cerrar sesión" data-tip="Cerrar sesión">${icon('LogOut')}<span>Cerrar sesión</span></button></form>
+      </div>
+    </aside>
+ <button class="shade" aria-label="Cerrar menú"></button>
+ <div class="workspace${commercial ? ' commercial-page' : ''}"><header><button class="sidebar-control" id="unfold" type="button" aria-label="Expandir menú lateral" aria-controls="menu">${icon('PanelLeftOpen')}</button><button class="sidebar-control" id="toggle" type="button" aria-label="Abrir menú lateral" aria-expanded="false" aria-controls="menu">${icon('PanelLeftOpen')}</button>${path === '/dashboard' ? `<span class="co-breadcrumb-icon">${icon('LayoutDashboard')}</span>` : ''}<span>${e(breadcrumb)}</span> ${icon('ChevronRight')} <b>${e(title)}</b><button id="launch" aria-label="Buscar módulos" aria-haspopup="dialog">${icon('Search')}<span>Buscar módulos</span><kbd>Ctrl K</kbd></button><a class="bell" aria-label="Avisos pendientes: ${user.pendientes}" href="/tickets#avisos">${icon('Bell')}${user.pendientes ? '<b>' + user.pendientes + '</b>' : ''}</a><a class="account" href="/perfil"><i>${e(initials)}</i><div>${e(user.nombre)}<small>${!plpActive && client ? 'Cliente' : roles[user.rol]}</small></div>${icon('ChevronDown')}</a></header>
+ <main>${secondaryNav}${content}</main></div>
+ <div id="toasts" aria-live="polite" aria-atomic="false">${initialToast}</div>
+ <dialog id="detail-drawer" aria-labelledby="drawer-title"><div class="drawer-head"><div class="drawer-heading"><div class="drawer-title-row"><h2 id="drawer-title">Información</h2><span id="drawer-badge"></span></div><p id="drawer-sub"></p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar panel">${icon('X')}</button></div><div class="drawer-body" id="drawer-body"></div><div class="drawer-foot" id="drawer-foot"></div></dialog>
+ <dialog id="confirm-modal" aria-labelledby="confirm-title" aria-describedby="confirm-desc"><div class="confirm-box"><div class="confirm-head"><i class="confirm-icon">${icon('TriangleAlert')}</i><div><h2 id="confirm-title">Confirmar acción</h2><p id="confirm-desc">¿Deseas continuar con esta acción?</p></div></div><div class="confirm-actions"><button type="button" class="ghost" data-cancel>Cancelar</button><button type="button" class="danger" data-ok>Confirmar</button></div></div></dialog>
+ <dialog id="finder" aria-label="Buscar módulos"><div class="find-bar">${icon('Search')}<input id="term" placeholder="Buscar módulos y acciones…" aria-label="Buscar módulos y acciones" autocomplete="off" autofocus><button aria-label="Cerrar búsqueda">${icon('X')}</button></div>
+ <div class="results">${allFinderLinks}</div><p role="status" hidden>Sin coincidencias</p></dialog>`,
+    commercial,
+  );
+}
+function heading(title: string, action = '') {
+  return `<div class="row heading"><h1>${e(title)}</h1>${action}</div>`;
+}
+function pipelineColumn({
+  index, key, title, filter, list, listText, accent, tint, count, cards, empty, value,
+}: {
+  index: number; key: string; title: string; filter: string; list: string; listText: string;
+  accent: string; tint: string; count: number; cards: string; empty: string;
+  value?: { label: string; total: number };
+}) {
+  return `<section class="account-stage" aria-labelledby="account-stage-${index}" data-account-stage="${e(key)}" style="--stage-accent:${accent};--stage-tint:${tint}">
+    <div class="account-stage-head">
+      <div class="account-stage-title">
+        <h2 id="account-stage-${index}">${e(title)}</h2>
+        <span class="account-stage-count" data-stage-count>${count}</span>
+        <details class="account-stage-options" data-pipeline-popover>
+          <summary class="pipeline-action" aria-label="Opciones de ${e(title)}" data-pipeline-tip="Opciones de ${e(title)}">${icon('Ellipsis')}</summary>
+          <div class="account-stage-menu">
+            <button type="button" data-filter-stage="${e(filter)}">Filtrar por esta etapa</button>
+            <a href="${e(list)}">${listText}</a>
+          </div>
+        </details>
+      </div>
+      ${value ? `<div class="account-stage-stats"><span>${value.label}</span><strong data-stage-amount>${money(value.total)}</strong></div>` : ''}
+    </div>
+    <ul data-stage-cards>${cards}</ul>
+    <div class="account-stage-empty" data-stage-empty${count ? ' hidden' : ''}>${icon('Inbox')}<span>${empty}</span></div>
+  </section>`;
+}
+
+function pipelineMove(id: number, origin: unknown, token: string, action: string, options: Record<string, string>, label: string, caption = 'Mover') {
+  return `<details class="pipeline-card-move">
+    <summary class="pipeline-action pipeline-move-button" aria-label="${label}" data-pipeline-tip="${label}"><span>${caption}</span>${icon('ArrowLeftRight')}</summary>
+    <form class="pipeline-move-form" data-account-move method="post" action="${action}">
+      ${csrf(token)}<input type="hidden" name="id" value="${id}"><input type="hidden" name="origen" value="${e(origin)}">
+      <label>Etapa de destino<select name="estado" required><option value="" disabled selected>Seleccionar</option>${Object.entries(options).map(([key, name]) => `<option value="${e(key)}">${e(name)}</option>`).join('')}</select></label>
+      <button type="submit">Mover</button>
+    </form>
+  </details>`;
+}
+
+function pipelineCardField(key: string, label: string, value: unknown) {
+  return `<div><dt>${label}</dt><dd data-card-field="${key}" title="${e(value || '—')}">${e(value || '—')}</dd></div>`;
+}
+
+function pipelineQuickLink(href: string, label: string, symbol: string) {
+  return `<a class="pipeline-action" href="${e(href)}" aria-label="${label}" data-pipeline-tip="${label}">${icon(symbol)}</a>`;
+}
+
+function pipelineBoard({
+  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, serverFiltered = false,
+}: {
+  forecast?: boolean; editable: boolean; title: string; count: number; stages: number;
+  stageOptions: string; filters: string; columns: string; list: string; serverFiltered?: boolean;
+}) {
+  const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
+  const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
+  return `<div class="account-pipeline-page">
+    <div class="pipeline-heading">
+      <div><h1>${title}</h1><p data-pipeline-summary aria-live="polite">${count} ${entity} en ${stages} etapas</p></div>
+      <div class="pipeline-tools">
+        <label class="pipeline-search">${icon('Search')}<input type="search" maxlength="180" data-pipeline-search placeholder="${search}" aria-label="${search}"></label>
+        <details class="pipeline-filters${serverFiltered ? ' has-filters' : ''}" data-pipeline-popover${serverFiltered ? ' data-server-filtered' : ''}>
+          <summary class="pipeline-tool">${icon('SlidersHorizontal')}Filtros</summary>
+          <div class="pipeline-filter-panel">
+            <label>Etapa<select data-pipeline-stage><option value="">Todas</option>${stageOptions}</select></label>
+            ${filters}
+          </div>
+        </details>
+        <a class="pipeline-tool pipeline-list-link" href="${e(list)}">${icon('List')}Ver ${forecast ? 'oportunidades' : 'cuentas'}</a>
+      </div>
+    </div>
+    <p class="pipeline-feedback" data-pipeline-feedback role="status"></p>
+    <div class="account-pipeline" data-account-pipeline${editable ? ' data-pipeline-editable' : ''}${forecast ? ' data-forecast-pipeline' : ''}
+      role="region" aria-label="${forecast ? 'Pipeline de oportunidades' : 'Pipeline de cuentas'}" tabindex="0">${columns}</div>
+  </div>`;
+}
+
+export function accountPipeline(accounts: Record<string, unknown>[], canMove = false, token = '') {
+  const byStatus = new Map(accountStatuses.map((status) => [status, [] as Record<string, unknown>[]]));
+  const unclassified: Record<string, unknown>[] = [];
+  for (const account of accounts) {
+    const column = byStatus.get(String(account['Estado de cuenta']));
+    (column ?? unclassified).push(account);
+  }
+  const stages = [...byStatus];
+  if (unclassified.length) stages.splice(stages.length - 1, 0, ['Sin estado actual', unclassified]);
+
+  const stageColors: Record<string, [string, string]> = {
+    NUEVO: ['#62768d', '#e2e9f0'],
+    APERTURA: ['#008269', '#d4efe6'],
+    REACTIVACIÓN: ['#8d56aa', '#eee3f6'],
+    RECORDACIÓN: ['#a86a0d', '#f9eacf'],
+    SEGUIMIENTO: ['#326dc1', '#deeafa'],
+    FORECAST: ['#075b46', '#d3eee0'],
+  };
+  const label = (value: string) => value.charAt(0) + value.slice(1).toLocaleLowerCase('es-CO');
+  const columns = stages.map(([status, rows], index) => {
+    const validStage = accountStatuses.includes(status);
+    const title = validStage ? label(status) : status;
+    const stageFilter = validStage ? status : '__sin_estado';
+    const stagePath = '/portal/clientes' + (validStage ? '?tipo_cuenta=' + encodeURIComponent(status) : '');
+    const [accent, tint] = stageColors[status] ?? ['#75838b', '#e5ebe9'];
+    const cards = rows.map((row) => {
+      const id = Number(row._id);
+      const path = '/clientes/' + id;
+      const name = String(row.Cuenta || row.Empresa);
+      const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+      const segment = segmentLabels[String(row.Segmento)] ?? row.Segmento;
+      const move = canMove ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
+        Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta', 'Cambiar etapa') : '';
+      return `<li class="pipeline-card" data-account-card
+        data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
+        data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
+        <div class="pipeline-card-title">
+          ${canMove ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar cuenta">${icon('GripVertical')}</span>` : ''}
+          <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
+          <a href="${path}" title="${e(name)}">${e(name)}</a>
+          ${canMove ? `<button type="button" class="pipeline-action" data-edit-account="${id}" aria-label="Editar cuenta" data-pipeline-tip="Editar cuenta" aria-haspopup="dialog" aria-controls="quick-account-edit">${icon('SquarePen')}</button>` : ''}
+        </div>
+        <dl>
+          ${pipelineCardField('company', 'Empresa', row.Empresa || name)}
+          ${pipelineCardField('nit', 'ID / NIT', row.NIT)}
+        </dl>
+        <details class="pipeline-card-details">
+          <summary><span class="pipeline-details-closed">Ver detalles</span><span class="pipeline-details-open">Ocultar detalles</span>${icon('ChevronDown')}</summary>
+          <dl>
+            ${pipelineCardField('segment', 'Segmento', segment && (segment === row.Segmento ? label(String(segment)) : segment))}
+            ${pipelineCardField('type', 'Tipo de empresa', row.Tipo)}
+            ${pipelineCardField('owner', 'Asesor', row.Agente || 'Sin asignar')}
+          </dl>
+          ${move ? `<div class="pipeline-card-stage-action">${move}</div>` : ''}
+        </details>
+        <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
+          ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
+          ${pipelineQuickLink('/portal/oportunidades?cliente=' + id, 'Ver oportunidades', 'Target')}
+          ${pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket')}
+          <a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
+            data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>
+        </div>
+      </li>`;
+    }).join('');
+    return pipelineColumn({ index, key: validStage ? status : '', title, filter: stageFilter, list: stagePath,
+      listText: validStage ? 'Ver etapa en Cuentas' : 'Ver todas las cuentas', accent, tint,
+      count: rows.length, cards, empty: 'Sin cuentas' });
+  }).join('');
+
+  return pipelineBoard({
+    editable: canMove, title: 'Estado de cuentas', count: accounts.length, stages: stages.length, columns,
+    list: '/portal/clientes',
+    stageOptions: stages.map(([status]) => {
+      const known = byStatus.has(status);
+      return `<option value="${known ? e(status) : '__sin_estado'}">${e(known ? label(status) : status)}</option>`;
+    }).join(''),
+    filters: `<label>Tipo<select data-pipeline-type><option value="">Todos</option>${companyTypes.map((value) => `<option value="${e(value)}">${e(value)}</option>`).join('')}</select></label>
+      <label>Segmento<select data-pipeline-segment><option value="">Todos</option>${verticalSegments.map((value) => `<option value="${e(value)}">${e(segmentLabels[value] ?? label(value))}</option>`).join('')}</select></label>
+      <button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>`,
+  }) + (canMove ? accountOpeningDialog() : '');
+}
+
+export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStore['commercialSummary']>>, token: string) {
+  const { opportunities, filters, executives } = data;
+  const path = '/app/oportunidades/forecast';
+  const listPath = '/portal/oportunidades';
+  const listParams = new URLSearchParams();
+  if (filters.desde) listParams.set('desde', filters.desde);
+  if (filters.hasta) listParams.set('hasta', filters.hasta);
+  if (filters.categoria) listParams.set('categoria', filters.categoria);
+  if (filters.ejecutivo) listParams.set('agente', String(filters.ejecutivo));
+  const list = listPath + (listParams.size ? '?' + listParams.toString() : '');
+  const definitions = Object.entries(opportunityWorkflow) as [keyof typeof opportunityWorkflow, string][];
+  const colors = ['#62768d', '#8d56aa', '#326dc1', '#a86a0d', '#008269', '#ac3f51'];
+  const tints = ['#e2e9f0', '#eee3f6', '#deeafa', '#f9eacf', '#d4efe6', '#fae1e6'];
+  const groups = definitions.map(([code]) => opportunities.filter((row) => forecastStageStates[code].includes(row.estado)));
+  const included = groups.reduce((sum, group) => sum + group.length, 0);
+
+  const displayDate = (date: unknown) => typeof date === 'string' ? date.split('-').reverse().join('/') : '';
+  const columns = definitions.map(([code, label], index) => {
+    const rows = groups[index];
+    const title = code === 'PERDIDA' ? label : label + ' (' + code + ')';
+    const stageParams = new URLSearchParams(listParams);
+    stageParams.set('etapa', code);
+    const cards = rows.map((row) => {
+      const id = Number(row.id);
+      const edit = listPath + '?editar=' + id;
+      const account = Number(row.cliente_id) ? '/clientes/' + Number(row.cliente_id) : '';
+      const name = String(row.razon_social || 'Sin cuenta asociada');
+      const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+      const probability = opportunityProbability(row.dias);
+      const amount = Number(row.valor_estimado || 0);
+      return `<li class="pipeline-card" data-account-card data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
+        data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
+        <div class="pipeline-card-title">
+          <span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>
+          <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
+          <a href="${edit}" title="${e(name)}">${e(name)}</a>
+          ${pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen')}
+        </div>
+        <dl>
+          ${pipelineCardField('id', 'Oportunidad', 'OPT-' + id)}
+          ${pipelineCardField('nit', 'ID / NIT', row.nit)}
+          ${pipelineCardField('solutions', 'Soluciones', row.lineas_solucion)}
+          ${row.fuente_cuenta ? pipelineCardField('source', 'Fuente de la cuenta', row.fuente_cuenta) : row.tienda ? pipelineCardField('store', 'Tienda', row.tienda) : ''}
+          ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre))}
+          ${pipelineCardField('probability', 'Probabilidad', probability ? probability.label + ' · ' + probability.days + (probability.days === 1 ? ' día' : ' días') : '')}
+          ${row.orden_compra ? pipelineCardField('order', 'Orden de compra', row.orden_compra) : ''}
+          ${row.numero_factura ? pipelineCardField('invoice', 'Factura', row.numero_factura) : ''}
+          ${row.fecha_facturacion ? pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion)) : ''}
+          ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
+          <div class="pipeline-card-amount"><dt>Valor</dt><dd>${money(amount)}</dd></div>
+        </dl>
+        <div class="pipeline-card-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
+          ${account ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
+          ${pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad')}
+        </div>
+      </li>`;
+    }).join('');
+    return pipelineColumn({ index, key: code, title, filter: code, list: listPath + '?' + stageParams.toString(),
+      listText: 'Ver etapa en Oportunidades', accent: colors[index], tint: tints[index],
+      count: rows.length, cards, empty: 'Sin oportunidades',
+      value: { label: 'Valor total', total: rows.reduce((sum, row) => sum + Number(row.valor_estimado || 0), 0) } });
+  }).join('');
+  const choice = (value: string | number, selected: unknown, label: unknown) =>
+    `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
+  return pipelineBoard({
+    forecast: true, editable: true, title: 'Forecast de oportunidades', count: included, stages: definitions.length, columns, list,
+    stageOptions: definitions.map(([code, label]) => choice(code, undefined, code === 'PERDIDA' ? label : label + ' (' + code + ')')).join(''),
+    serverFiltered: listParams.size > 0,
+    filters: `<label>Probabilidad<select data-pipeline-probability><option value="">Todas</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option><option value="PERDIDA">Perdida</option></select></label>
+      <form class="pipeline-period-filters" method="get" action="${path}">
+        <label>Desde<input type="date" name="desde" value="${e(filters.desde)}"></label>
+        <label>Hasta<input type="date" name="hasta" value="${e(filters.hasta)}"></label>
+        <label>Categoría<select name="categoria"><option value="">Todas</option>${verticalSegments.map((value) => choice(value, filters.categoria, segmentLabels[value] ?? value)).join('')}</select></label>
+        ${user.rol === 'ADMIN' ? `<label>Ejecutivo<select name="ejecutivo"><option value="">Todos</option>${executives.map((user) => choice(Number(user.id), filters.ejecutivo, user.nombre)).join('')}</select></label>` : ''}
+        <button type="submit" class="pipeline-tool">Aplicar</button>
+      </form>
+      ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
+  });
+}
+
+function accountOpeningDialog() {
+  return `<dialog id="account-opening" aria-labelledby="account-opening-title" aria-describedby="account-opening-description">
+    <form>
+      <div class="account-opening-head">
+        <h2 id="account-opening-title">Campos adicionales para la fase Apertura</h2>
+        <button type="button" class="icon-btn" data-opening-cancel aria-label="Cerrar">${icon('X')}</button>
+      </div>
+      <div class="account-opening-body">
+        <div class="account-opening-preview">
+          <div class="account-opening-account">${icon('Building2')}<strong data-opening-account></strong></div>
+          <div class="account-opening-preview-meta"><span>Nuevo</span>${icon('ArrowRight')}<span>Apertura</span><b data-opening-nit hidden></b></div>
+        </div>
+        <p id="account-opening-description">Registra los datos del contacto para mover esta cuenta a Apertura.</p>
+        <p class="account-opening-error" data-opening-error role="alert" hidden></p>
+        <label><span>Nombre del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="contacto_nombre" required maxlength="150" autocomplete="section-empresa name" placeholder="Nombre del contacto" autofocus></label>
+        <label><span>Teléfono del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="contacto_telefono" type="tel" required minlength="7" maxlength="50" autocomplete="section-empresa tel" placeholder="+57 300 000 0000"></label>
+        <label><span>Correo del contacto <small>Opcional</small></span>
+          <input name="contacto_correo" type="email" maxlength="254" autocomplete="section-empresa email" placeholder="correo@empresa.com"></label>
+        <label><span>Cargo del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
+          <select name="contacto_cargo" required><option value="">Seleccionar cargo</option>${contactRoles.map((role) => `<option value="${e(role)}">${e(role[0] + role.slice(1).toLowerCase())}</option>`).join('')}</select></label>
+      </div>
+      <div class="account-opening-actions">
+        <button type="button" class="btn secondary" data-opening-cancel>Cancelar</button>
+        <button type="submit" data-opening-save disabled>Guardar</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+const newTicket = `<a class="btn" href="/tickets/nuevo">${icon('Plus')}Crear ticket</a>`;
+function metric(label: string, value: string | number, symbol: string, href: string) {
+  return `<a class="card metric" href="${href}"><i>${icon(symbol)}</i><div>${e(label)}<strong>${e(value)}</strong></div>${icon('ArrowUpRight')}</a>`;
+}
+export function commercialDashboard(
+  user: User,
+  data: Awaited<ReturnType<PortalStore['commercialSummary']>>,
+) {
+  const fitValue = (text: string) => {
+    const digits = (text.match(/\d/g) ?? []).length;
+    const separators = (text.match(/[.,\s]/g) ?? []).length;
+    const symbols = text.length - digits - separators;
+    const width = digits * 0.68 + separators * 0.34 + symbols * 0.86;
+    return `<span class="co-fit-value" style="--co-value-width:${width.toFixed(2)}"${width > 9 ? ' data-co-wide' : ''}>${e(text)}</span>`;
+  };
+  const { filters, opportunities, accounts, executives } = data;
+  const admin = user.rol === 'ADMIN';
+  const href = '/dashboard';
+  const amount = (row: Record<string, unknown>) => Number(row.valor_estimado || 0);
+  const sum = (rows: Record<string, unknown>[]) => rows.reduce((total, row) => total + amount(row), 0);
+  const percent = (numerator: number, denominator: number) => denominator ? Math.round(numerator / denominator * 100) : 0;
+  const percentage = (numerator: number, denominator: number) => percent(numerator, denominator) + ' %';
+  const ratio = (value: number) => value.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '×';
+  const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`;
+  const active = opportunities.filter((row) => isOpenOpportunity(row.estado));
+  const won = opportunities.filter((row) => isWonOpportunity(row.estado));
+  const lost = opportunities.filter((row) => row.estado === 'PERDIDA');
+  const abandoned = opportunities.filter((row) => row.estado === 'ABANDONADA');
+  const forecastValue = sum(active);
+  const wonValue = sum(won);
+  const lostValue = sum(lost);
+
+  const filterParams = new URLSearchParams();
+  if (filters.desde) filterParams.set('desde', filters.desde);
+  if (filters.hasta) filterParams.set('hasta', filters.hasta);
+  if (filters.categoria) filterParams.set('categoria', filters.categoria);
+  if (filters.ejecutivo) filterParams.set('ejecutivo', String(filters.ejecutivo));
+  const queryLink = (path: string, params: URLSearchParams) =>
+    e(path + (params.size ? '?' + params.toString() : ''));
+  const reportLink = (key?: 'grupo' | 'estado', value?: string) => {
+    const params = new URLSearchParams(filterParams);
+    params.delete('ejecutivo');
+    if (admin && filters.ejecutivo) params.set('agente', String(filters.ejecutivo));
+    if (key && value) params.set(key, value);
+    return queryLink('/portal/oportunidades', params);
+  };
+  const accountFilters = new URLSearchParams();
+  if (filters.categoria) accountFilters.set('segmento', filters.categoria);
+  if (admin && filters.ejecutivo) accountFilters.set('agente', String(filters.ejecutivo));
+  const dashboardLink = (id: number) => {
+    const params = new URLSearchParams(filterParams);
+    if (admin) params.set('ejecutivo', String(id));
+    return queryLink('/dashboard', params);
+  };
+  const linkButton = (url: string, label: string) =>
+    `<a class="co-action" href="${url}">${label} ${icon('ArrowUpRight')}</a>`;
+
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const [year, month] = today.split('-');
+  const periods = [
+    ['Este mes', `${year}-${month}-01`],
+    ['Este trimestre', `${year}-${String(Math.floor((Number(month) - 1) / 3) * 3 + 1).padStart(2, '0')}-01`],
+    ['Todo el historial', ''],
+  ].map(([label, start]) => {
+    const params = new URLSearchParams(filterParams);
+    params.delete('desde');
+    params.delete('hasta');
+    if (start) {
+      params.set('desde', start);
+      params.set('hasta', today);
+    }
+    const selected = start ? filters.desde === start && filters.hasta === today : !filters.desde && !filters.hasta;
+    return `<a href="${queryLink(href, params)}"${selected ? ' aria-current="true"' : ''}>${label}</a>`;
+  }).join('');
+  const choices = (value: unknown, selected: unknown, label: unknown) =>
+    `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
+  const filtersHeader = `<div class="co-heading">
+    <div><h1>Tablero comercial</h1>
+      <p>${countLabel(active.length, 'oportunidad abierta', 'oportunidades abiertas')} <span aria-hidden="true">·</span> ${money(forecastValue)} de forecast activo</p></div>
+    <div class="co-heading-actions">
+      <details class="co-filter-dropdown">
+        <summary class="co-action"${filterParams.size ? ' data-filters-active aria-label="Filtrar. Hay filtros aplicados"' : ''}>${icon('SlidersHorizontal')}Filtrar</summary>
+        <form class="co-filters${admin ? '' : ' co-filters-staff'}" method="get" action="${href}">
+          <label class="co-date"><span>Desde</span><input type="date" name="desde" value="${e(filters.desde)}"></label>
+          <label class="co-date"><span>Hasta</span><input type="date" name="hasta" value="${e(filters.hasta)}"></label>
+          <select id="bi-categoria" name="categoria" aria-label="Categoría"><option value="">Todas las categorías</option>${verticalSegments.map((value) => choices(value, filters.categoria, segmentLabels[value] ?? value)).join('')}</select>
+          ${admin ? `<select id="bi-ejecutivo" name="ejecutivo" aria-label="Ejecutivo"><option value="">Todos los ejecutivos</option>${executives.map((ex) => choices(Number(ex.id), filters.ejecutivo, ex.nombre)).join('')}</select>` : ''}
+          <div class="co-filter-actions"><button type="submit" class="co-action co-primary">Aplicar ${icon('ArrowRight')}</button><a class="co-action co-reset" href="${href}" title="Limpiar filtros" aria-label="Limpiar filtros">${icon('RotateCcw')}</a></div>
+        </form>
+      </details>
+      <nav class="co-periods" aria-label="Período de análisis">${periods}</nav>
+    </div>
+  </div>`;
+
+  const pipelineRows = active.slice(0, 12).map((row) => {
+    const probability = opportunityProbability(row.dias);
+    const probabilityCode = probability?.code ?? String(row.probabilidad || '');
+    const name = e(row.razon_social || 'Sin cuenta asociada');
+    const account = row.cliente_id ? `<a href="/clientes/${Number(row.cliente_id)}">${name}</a>` : name;
+    return `<tr data-commercial-row data-probability="${e(probabilityCode)}"><td>${account}</td><td>${e(segmentLabels[String(row.categoria)] ?? (row.categoria || '—'))}</td><td>${e(row.lineas_solucion || '—')}</td><td>${e(row.fecha_creacion || '—')}</td><td><a href="/portal/oportunidades?editar=${Number(row.id)}">${e(opportunityStateLabel(String(row.estado)))}</a></td><td>${money(amount(row))}</td><td><span class="opportunity-probability probability-${e(probabilityCode.toLowerCase())}">${e(probability?.label ?? (probabilityCode || '—'))}</span></td></tr>`;
+  }).join('');
+  const pipeline = `<article class="co-card">
+    <header class="co-card-heading"><div><h2>Pipeline de oportunidades</h2><small>Hasta 12 oportunidades ordenadas por valor</small></div>${linkButton(reportLink(), 'Ver reporte')}</header>
+    ${pipelineRows ? `<div class="co-pipeline-tools" data-commercial-pipeline-tools hidden>
+      <input type="search" data-pipeline-search placeholder="Buscar cuenta o solución" aria-label="Buscar en las oportunidades">
+      <select data-pipeline-probability aria-label="Filtrar por probabilidad"><option value="">Toda probabilidad</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option><option value="PERDIDA">Perdida</option></select>
+      <small data-pipeline-count role="status"></small></div>
+      <div class="co-table-wrap" tabindex="0" role="region" aria-label="Oportunidades abiertas"><table class="co-table">
+      <thead><tr><th scope="col">Cuenta</th><th scope="col">Categoría</th><th scope="col">Solución</th><th scope="col">Creación</th><th scope="col">Estado</th><th scope="col">Valor</th><th scope="col">Probabilidad</th></tr></thead><tbody>${pipelineRows}</tbody>
+      <tfoot><tr><th scope="row">Total (${active.length})</th><td colspan="6">${money(forecastValue)}</td></tr></tfoot></table></div>`
+      : `<div class="co-empty co-pipeline-empty">${icon('GitPullRequest')}<p>No hay oportunidades activas en este período.</p><a class="co-action co-primary" href="/portal/oportunidades?nuevo=1">Nueva oportunidad ${icon('Plus')}</a></div>`}
+  </article>`;
+  const scopedExecutives = executives.filter((executive) => !filters.ejecutivo || Number(executive.id) === filters.ejecutivo);
+  const assigned = new Set(scopedExecutives.map((executive) => Number(executive.id)));
+  const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
+  const hasUnassigned = accounts.some((row) => !ownerKey(row.agente_id)) || opportunities.some((row) => !ownerKey(row.asesor_id));
+  const quota = 130_000_000;
+  const quotaOwners = scopedExecutives.filter((executive) => executive.rol === 'SOPORTE').length;
+  const target = quotaOwners * quota;
+  const coverage = target ? forecastValue / target : 0;
+  const attainment = percent(wonValue, target);
+  const gaugeValue = Math.min(100, Math.max(0, target ? wonValue / target * 100 : 0));
+  const closingBase = 33;
+  const closingProbability = Math.min(100, Math.round(coverage * closingBase));
+
+  const overview = `<section class="co-pair" id="panorama" aria-label="Panorama comercial">
+    <article class="co-card co-forecast">
+      <header class="co-card-heading"><h2>Valor de forecast</h2><small>Meta por ejecutivo: ${money(quota)}</small></header>
+      <div class="co-forecast-main">
+        <div class="co-forecast-amount co-active-value"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'negocio abierto', 'negocios abiertos')}</small></div>
+        <div class="co-forecast-amount"><span>Monto ganado</span><strong>${fitValue(money(wonValue))}</strong><small>${countLabel(won.length, 'oportunidad ganada', 'oportunidades ganadas')}</small></div>
+        <div class="co-gauge" role="meter" aria-label="Avance frente a la meta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${attainment} % de la meta">
+          <svg viewBox="0 0 180 103" aria-hidden="true"><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-track"/><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-fill" pathLength="100" stroke-dasharray="${gaugeValue} 100"/></svg>
+          <div><strong>${fitValue(attainment.toLocaleString('es-CO') + ' %')}</strong><small>de la meta</small></div>
+        </div>
+      </div>
+      <dl class="co-forecast-stats">
+        <div><dt>Meta total</dt><dd>${fitValue(money(target))}</dd><small>${countLabel(quotaOwners, 'ejecutivo', 'ejecutivos')}</small></div>
+        <div><dt>Cobertura</dt><dd>${fitValue(ratio(coverage))}</dd><small>Objetivo: ${ratio(3)}</small></div>
+        <div><dt>Prob. de cierre</dt><dd>${fitValue(closingProbability + ' %')}</dd><small>Base: ${closingBase} %</small></div>
+        <div><dt>Monto perdido</dt><dd>${fitValue(money(lostValue))}</dd><small>${countLabel(lost.length, 'oportunidad', 'oportunidades')}</small></div>
+      </dl>
+    </article>
+    <article class="co-card co-status">
+      <header class="co-card-heading"><h2>Estado de oportunidades</h2><small>${opportunities.length} en total</small></header>
+      <ul>${Object.entries({ abiertas: active, ganadas: won, abandonadas: abandoned, perdidas: lost }).map(([group, rows]) =>
+        `<li><a href="${reportLink('grupo', group)}"><span><i class="co-dot co-dot-${group}"></i>${opportunityGroups[group as keyof typeof opportunityGroups].label}</span><small>${percentage(rows.length, opportunities.length)}</small><b>${rows.length}</b>${icon('ArrowUpRight')}</a></li>`,
+      ).join('')}</ul>
+    </article>
+  </section>`;
+
+  const groups = commercialPriorities(opportunities, today);
+  const date = (value: string) => value.split('-').reverse().join('/');
+  const priorities = `<section id="prioridades" class="co-card co-priorities" aria-labelledby="priority-title">
+    <header class="co-card-heading co-priority-heading">
+      <h2 id="priority-title">Siguiente acción</h2>
+      <div class="co-switch co-priority-controls" data-commercial-priority-controls role="group" aria-label="Filtrar prioridades" hidden>${groups.map((group, index) =>
+        `<button type="button" data-priority="${group.key}" aria-pressed="${index === 0}" aria-controls="priority-${group.key}">${group.label} <b>${group.items.length}</b></button>`,
+      ).join('')}</div>
+      ${linkButton(reportLink('grupo', 'abiertas'), 'Abrir oportunidades')}
+    </header>
+    ${groups.map((group, index) => `<div id="priority-${group.key}" ${index ? 'hidden' : ''}>
+      <div class="co-table-wrap" tabindex="0" role="region" aria-label="${group.label}"><table class="co-table co-priority-table">
+      <thead><tr><th scope="col">Cuenta / solución</th><th scope="col">Valor estimado</th><th scope="col">Cierre previsto</th><th scope="col">Acción</th></tr></thead>
+      <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
+        <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
+        <td>${money(amount(item))}</td><td>${item.closeDate ? `<time datetime="${item.closeDate}">${date(item.closeDate)}</time>` : 'Sin fecha'}<small${item.days !== null && item.days < 0 ? ' class="co-overdue"' : ''}>${item.days === null ? 'Define un cierre' : item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small></td>
+        <td>${linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar')}</td>
+      </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
+      <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
+    </div>`).join('')}
+    <span data-priority-announcement class="co-sr-only" role="status"></span>
+  </section>`;
+
+  const impacted = (row: Record<string, unknown>) => Boolean(row.tipo_cuenta && row.tipo_cuenta !== 'NUEVO');
+  const reachedForecast = (row: Record<string, unknown>) => row.tipo_cuenta === 'FORECAST';
+  const impactedCount = accounts.filter(impacted).length;
+  const reachedCount = accounts.filter(reachedForecast).length;
+  const lostIds = new Set(lost.map((row) => Number(row.cliente_id)));
+  const ongoingIds = new Set([...active, ...won].map((row) => Number(row.cliente_id)));
+  const discardedCount = accounts.filter((row) => lostIds.has(Number(row.id)) && !ongoingIds.has(Number(row.id))).length;
+  const funnel = `<article class="co-card">
+    <header class="co-card-heading"><h2>Avance de las cuentas</h2>${linkButton(queryLink('/portal/clientes', accountFilters), 'Ver cuentas')}</header>
+    <div class="co-funnel">${[
+      ['Cuentas totales', accounts.length],
+      ['Cuentas impactadas', impactedCount],
+      ['Llegaron a forecast', reachedCount],
+      ['Descartadas', discardedCount],
+    ].map(([label, count]) => `<div><div class="co-funnel-label"><span>${label}</span><strong>${count} · ${percentage(Number(count), accounts.length)}</strong></div>
+      <span class="co-bar" aria-hidden="true"><i style="width:${percent(Number(count), accounts.length)}%"></i></span></div>`).join('')}</div>
+  </article>`;
+
+  const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', rol: '' }] : [])].map((executive) => {
+    const id = Number(executive.id);
+    const portfolio = accounts.filter((row) => ownerKey(row.agente_id) === id);
+    const assignedActive = active.filter((row) => ownerKey(row.asesor_id) === id);
+    const impactedAccounts = portfolio.filter(impacted).length;
+    return {
+      id, name: String(executive.nombre), accounts: portfolio.length, impacted: impactedAccounts,
+      conversion: percentage(portfolio.filter(reachedForecast).length, impactedAccounts),
+      activeCount: assignedActive.length, value: sum(assignedActive),
+      won: sum(won.filter((row) => ownerKey(row.asesor_id) === id)),
+      target: executive.rol === 'SOPORTE' ? quota : 0,
+    };
+  });
+  const executiveRows = team.map((row) =>
+    `<tr><th scope="row">${row.id ? `<a class="acct-cell" href="${dashboardLink(row.id)}">${accountAvatar(row.name)}<span>${e(row.name)}</span></a>` : e(row.name)}</th>
+    <td>${row.accounts}</td><td>${row.impacted}</td><td>${percentage(row.impacted, row.accounts)}</td><td>${row.conversion}</td><td>${row.activeCount}</td><td>${money(row.value)}</td><td>${row.target ? money(row.target) : '—'}</td><td>${row.target ? ratio(row.value / row.target) : '—'}</td><td>${money(row.won)}</td></tr>`,
+  ).join('');
+  const performance = `<article class="co-card" id="equipo" aria-labelledby="executive-title">
+    <header class="co-card-heading"><h2 id="executive-title">Desempeño por ejecutivo</h2><small>${countLabel(scopedExecutives.length, 'ejecutivo', 'ejecutivos')}</small></header>
+    <div class="co-table-wrap" tabindex="0" role="region" aria-label="Desempeño por ejecutivo"><table class="co-table co-team-table">
+      <thead><tr>${['Ejecutivo', 'Cuentas', 'Impactadas', '% impacto', '% a forecast', 'Forecast', 'Forecast activo', 'Meta', 'Cobertura', 'Ganado'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${executiveRows || '<tr><td colspan="10" class="co-priority-empty">No hay ejecutivos para mostrar.</td></tr>'}</tbody>
+      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${money(target)}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
+    </table></div>
+  </article>`;
+  const ranked = team.filter((row) => row.id && row.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);
+  const rankMax = ranked[0]?.value || 1;
+  const ranking = `<article class="co-card">
+    <header class="co-card-heading"><h2>${icon('Trophy')}Quién impulsa el forecast</h2></header>
+    ${ranked.length ? `<ol class="co-ranking">${ranked.map((row) =>
+      `<li><div><a href="${dashboardLink(row.id)}">${e(row.name)}</a><strong>${money(row.value)}</strong></div><span class="co-bar" role="meter" aria-label="Forecast de ${e(row.name)}" aria-valuemin="0" aria-valuemax="${rankMax}" aria-valuenow="${row.value}" aria-valuetext="${money(row.value)}"><i style="width:${percent(row.value, rankMax)}%"></i></span></li>`,
+    ).join('')}</ol>` : '<div class="co-empty">El ranking aparecerá cuando haya forecast activo.</div>'}
+  </article>`;
+
+  const solutionCents = new Map<string, number>();
+  for (const row of active) {
+    const cents = Math.round(amount(row) * 100);
+    if (cents <= 0) continue;
+    const solutions = [...new Set(savedOpportunitySolutions(row.lineas_solucion).map(editableOpportunitySolution))];
+    if (!solutions.length) solutions.push('Sin solución');
+    const share = Math.floor(cents / solutions.length);
+    solutions.forEach((name, index) => {
+      solutionCents.set(name, (solutionCents.get(name) || 0) + share + (index < cents % solutions.length ? 1 : 0));
+    });
+  }
+  const colors = ['#126955', '#20a183', '#498ab0', '#9575b7', '#dba252', '#6b837a', '#9e5964', '#36614e'];
+  const solutionTotal = [...solutionCents.values()].reduce((total, cents) => total + cents, 0);
+  let angle = 0;
+  const solutionValues = [...solutionCents.entries()].sort((a, b) => b[1] - a[1]).map(([name, cents], index) => {
+    const color = colors[index % colors.length];
+    const start = angle;
+    angle += cents / solutionTotal * 100;
+    return { name, value: cents / 100, color, arc: `${color} ${start}% ${angle}%` };
+  });
+  const distribution = `<article class="co-card">
+    <header class="co-card-heading"><h2>${icon('ChartPie')}Distribución por solución</h2></header>
+    ${solutionValues.length ? `<div class="co-distribution"><div class="co-donut" aria-hidden="true" style="--co-arcs:${solutionValues.map((solution) => solution.arc).join(',')}"><strong>${fitValue(money(solutionTotal / 100))}</strong></div>
+      <ul>${solutionValues.map((solution) => `<li><span><i class="co-dot" style="--co-dot:${solution.color}"></i>${e(solution.name)}</span><strong>${money(solution.value)}</strong></li>`).join('')}</ul></div>`
+      : '<div class="co-empty">No hay soluciones con valor activo en este período.</div>'}
+  </article>`;
+
+  const stageRows = opportunityStates.map((state) => {
+    const entries = opportunities.filter((row) => row.estado === state);
+    return { state, count: entries.length, value: sum(entries) };
+  }).filter(({ state, count }) => count || isOpportunityStage(state));
+  const maxStage = Math.max(1, ...stageRows.map((stage) => stage.value));
+  const breakdown = `<section class="co-card" id="etapas" aria-labelledby="stage-title">
+    <header class="co-card-heading"><h2 id="stage-title">Desglose de oportunidades en forecast</h2>
+      <div class="co-switch" data-commercial-stage-switch role="group" aria-label="Presentación del desglose" hidden><button type="button" data-stage-view="chart" aria-pressed="true" aria-controls="stage-chart">${icon('ChartNoAxesColumn')}Gráfico</button><button type="button" data-stage-view="table" aria-pressed="false" aria-controls="stage-table">${icon('Table2')}Tabla</button></div>
+    </header>
+    <div class="co-stages" id="stage-chart" role="group" aria-label="Valor de las oportunidades por etapa">${stageRows.map((item) =>
+      `<a class="co-stage" href="${reportLink('estado', item.state)}" title="${e(opportunityStateLabel(item.state))}"><div><b>${e(item.state)}</b><small>${countLabel(item.count, 'oportunidad', 'oportunidades')}</small></div><strong>${fitValue(money(item.value))}</strong><span class="co-bar" aria-hidden="true"><i style="width:${percent(item.value, maxStage)}%"></i></span></a>`,
+    ).join('')}</div>
+    <div class="co-table-wrap co-stage-table" id="stage-table" tabindex="0" role="region" aria-label="Tabla de oportunidades por etapa"><table class="co-table">
+      <thead><tr><th scope="col">Etapa</th><th scope="col">Oportunidades</th><th scope="col">Valor</th></tr></thead>
+      <tbody>${stageRows.map((item) => `<tr><th scope="row"><a href="${reportLink('estado', item.state)}">${e(opportunityStateLabel(item.state))}</a></th><td>${item.count}</td><td>${money(item.value)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th scope="row">Total</th><td>${opportunities.length}</td><td>${money(sum(opportunities))}</td></tr></tfoot>
+    </table></div>
+  </section>`;
+
+  return `<div class="commercial-overview" data-commercial-board>
+    ${filtersHeader}
+    <nav class="co-navigation" data-commercial-sections aria-label="Secciones del tablero">
+      <div><a href="#panorama" aria-current="location">${icon('ChartNoAxesCombined')}Panorama</a><a href="#prioridades">Siguiente acción</a><a href="#pipeline">Pipeline</a><a href="#equipo">Equipo</a><a href="#etapas">Desglose por etapa</a></div>
+      <small>Valores en pesos colombianos (COP)</small>
+    </nav>
+    ${overview}${priorities}
+    <section class="co-pair" id="pipeline" aria-label="Pipeline y cuentas">${pipeline}${funnel}</section>
+    ${performance}
+    <section class="co-pair co-insights" aria-label="Ranking y soluciones">${ranking}${distribution}</section>
+    ${breakdown}
+  </div>`;
+}
+
+export function dashboard(user: User, tickets: Ticket[], data: Awaited<ReturnType<PortalStore['summary']>>) {
+  const { levels, agents } = data;
+  const client = user.rol === 'CLIENTE',
+    support = user.rol === 'SOPORTE';
+  const closed = tickets.filter((t) => isClosed(t.estado)).length;
+  const active = tickets.length - closed;
+  const clients = levels.reduce((sum, l) => sum + Number(l.total), 0);
+  const cards = `<section class="metrics">${support ? metric('Tickets asignados', tickets.length, 'Inbox', '/tickets?cola=propios') : ''}
+ ${client ? metric('Nivel actual', user.nivel || 'PLATA', 'Award', '/beneficios') : metric(support ? 'Mis clientes' : 'Clientes', clients, 'Users', '/portal/clientes')}
+ ${metric('Tickets abiertos', active, 'Ticket', support ? '/tickets?estado=activos&cola=propios' : '/tickets?estado=activos')}
+ ${!support && !client ? metric('Agentes', agents, 'Headset', '/portal/agentes') : metric('Tickets cerrados', closed, 'CircleCheck', support ? '/tickets?estado=cerrados&cola=propios' : '/tickets?estado=cerrados')}</section>`;
+  const breakdown = `<article class="card"><h2>Clientes por nivel</h2><div class="distribution"><div class="ring" style="--silver:${(100 * Number(levels.find((l) => l.nivel === 'PLATA')?.total ?? 0)) / (clients || 1)}%;--gold:${(100 * Number(levels.find((l) => l.nivel === 'ORO')?.total ?? 0)) / (clients || 1)}%"><strong>${clients}</strong></div><div>${['Plata', 'Oro', 'Diamante'].map((label) => `<a class="tier-link" href="/portal/clientes?nivel=${label.toUpperCase()}"><i></i>${label}<b>${levels.find((l) => l.nivel === label.toUpperCase())?.total ?? 0}</b></a>`).join('')}</div></div></article>`;
+  const queue = `<article class="card"><h2>Estado de solicitudes</h2>${states
+    .map((s) => {
+      const count = tickets.filter((t) => (s === 'FINALIZADO' ? isClosed(t.estado) : t.estado === s)).length;
+      const target = s === 'FINALIZADO' ? 'cerrados' : encodeURIComponent(s);
+      return `<a class="queue" href="/tickets?${support ? 'cola=propios&amp;' : ''}estado=${target}">${badge(s)}<progress max="${tickets.length || 1}" value="${count}"></progress>${count}</a>`;
+    })
+    .join('')}</article>`;
+  return (
+    heading(
+      client ? 'Mi dashboard' : support ? 'Panel de soporte' : 'Resumen general',
+      support
+        ? '<a class="btn" href="/tickets?cola=libres">' + icon('Inbox') + 'Sin agente</a>'
+        : client && user.agente_id ? newTicket : '',
+    ) +
+    (client && user.nivel_proyectado
+      ? `<p class="notice">Nivel proyectado para el próximo semestre: ${e(user.nivel_proyectado)}</p>`
+      : '') +
+    cards +
+    (!client ? `<section class="charts">${queue}${breakdown}</section>` : '') +
+    `
+ <section class="card"><div class="row"><h2>Tickets recientes</h2><a href="${support ? '/tickets?cola=propios' : '/tickets'}">Ver todos ${icon('ArrowRight')}</a></div>${ticketTable(tickets.slice(0, 6), user)}</section>`
+  );
+}
+function badge(status: string) {
+  const upper = status.toUpperCase();
+  const tone =
+    isClosed(upper) || ['COMPLETADA', 'APROBADO', 'PUBLICADO', 'GANADA'].includes(upper)
+      ? 'closed'
+      : ['PRIORIDAD', 'ESCALADO', 'RECHAZADO', 'PERDIDA'].includes(upper)
+        ? 'urgent'
+        : '';
+  return `<span class="badge ${tone}">${e(status.toLowerCase())}</span>`;
+}
+interface TableRow {
+  cells: string[];
+  search?: string;
+  drawer?: { sub: string; title: string; badgeHtml?: string; body: string; foot: string };
+}
+
+function table(labels: string[], rows: (string[] | TableRow)[], selectAccounts = false, emptyMessage?: string) {
+  if (!rows.length && !emptyMessage) return '<p class="empty">Sin registros para mostrar.</p>';
+  const selection = selectAccounts
+    ? `<th scope="col" class="account-select-cell">${checkbox('data-select-all-accounts aria-label="Seleccionar todas las cuentas"')}</th>`
+    : '';
+  return `<div class="scroll"><table><thead><tr>${selection}${labels.map((l) => `<th scope="col">${e(l)}</th>`).join('')}</tr></thead><tbody>${rows
+    .map((entry) => {
+      const item: TableRow = Array.isArray(entry) ? { cells: entry } : entry;
+      const attrs = item.drawer
+        ? ` class="row-item" tabindex="0" data-search="${e(item.search ?? '')}"`
+        : '';
+      const tpl = item.drawer
+        ? `<template class="drawer-tpl" data-sub="${e(item.drawer.sub)}" data-title="${e(item.drawer.title)}"><div class="drawer-badge-tpl">${item.drawer.badgeHtml ?? ''}</div>${item.drawer.body}<div class="drawer-foot-tpl">${item.drawer.foot}</div></template>`
+        : '';
+      const last = item.cells.length - 1;
+      return `<tr${attrs}>${item.cells.map((cell, idx) => `<td>${cell}${idx === last ? tpl : ''}</td>`).join('')}</tr>`;
+    })
+    .join('') || `<tr><td colspan="${labels.length}"><p class="empty">${e(emptyMessage)}</p></td></tr>`}</tbody></table></div><p hidden id="no-results">Sin coincidencias.</p>`;
+}
+function search() {
+  return `<label class="table-search">${icon('Search')}<input type="search" placeholder="Buscar en la tabla" aria-label="Buscar en la tabla"></label>`;
+}
+function ticketTable(rows: Ticket[], user?: User) {
+  const showClient = Boolean(user && user.rol !== 'CLIENTE');
+  return table(
+    showClient
+      ? ['Ticket', 'Asunto', 'Cliente', 'Estado', 'Actualización', '']
+      : ['Ticket', 'Asunto', 'Estado', 'Actualización', ''],
+    rows.map((t) => [
+      `#${t.id}`,
+      `<a href="/tickets/${t.id}">${e(t.asunto)}</a>`,
+      ...(showClient ? [customerLink(user!, t)] : []),
+      badge(t.estado),
+      e(t.actualizado_en?.slice(0, 10) ?? '—'),
+      `<a aria-label="Ver ticket ${t.id}" href="/tickets/${t.id}">${icon('ChevronRight')}</a>`,
+    ]),
+  );
+}
+export function ticketList(
+  rows: Ticket[],
+  user: User,
+  query: Record<string, string>,
+  token: string,
+  alerts: Record<string, unknown>[],
+) {
+  const staff = user.rol !== 'CLIENTE';
+  const queue = query.cola;
+  const filter = query.estado;
+  const visible = rows.filter((t) => {
+    if (queue === 'propios' && t.soporte_id !== user.id) return false;
+    if (queue === 'libres' && t.soporte_id) return false;
+    if (
+      queue === 'departamento' &&
+      (!user.departamento_id || t.departamento_id !== user.departamento_id || t.soporte_id)
+    )
+      return false;
+    if (filter === 'activos') return !isClosed(t.estado);
+    if (filter === 'cerrados') return isClosed(t.estado);
+    return !filter || t.estado === filter;
+  });
+  const queues = [
+    ['', 'Todas las bandejas'],
+    ['libres', 'Sin agente'],
+  ];
+  if (user.rol === 'SOPORTE') queues.push(['propios', 'Asignados a mí']);
+  if (user.departamento_id) queues.push(['departamento', 'Cola de mi departamento']);
+  const options = (items: string[][], value: string) =>
+    items
+      .map(
+        ([key, label]) => `<option value="${e(key)}" ${key === value ? 'selected' : ''}>${e(label)}</option>`,
+      )
+      .join('');
+  const createTicketHref = query.cliente ? '/tickets/nuevo?cliente=' + Number(query.cliente) : '/tickets/nuevo';
+  const tools = staff
+    ? `<div class="row"><a href="/tickets/plantillas">Respuestas rápidas</a><a class="btn" href="${createTicketHref}">${icon('Plus')}Crear ticket</a></div>`
+    : user.agente_id
+      ? newTicket
+      : '<a href="/contacto">Solicitar asesor</a>';
+  const notices = alerts.length
+    ? `<details id="avisos" class="card"><summary>Avisos pendientes (${alerts.length})</summary>${alerts.map((a) => '<p>' + e(a.mensaje) + '</p>').join('')}<form action="/tickets/avisos" method="post">${csrf(token)}<button>Marcar todos como leídos</button></form></details>`
+    : '';
+  return (
+    heading('Tickets', tools) +
+    notices +
+    `<section class="card"><div class="row"><form class="row">${query.cliente ? `<input type="hidden" name="cliente" value="${Number(query.cliente)}">` : ''}${user.rol === 'ADMIN' && query.agente ? `<input type="hidden" name="agente" value="${Number(query.agente)}">` : ''}${user.rol === 'ADMIN' && query.departamento ? `<input type="hidden" name="departamento" value="${Number(query.departamento)}">` : ''}${staff ? `<select name="cola" aria-label="Bandeja">${options(queues, queue)}</select>` : ''}<select name="estado" aria-label="Estado">${options([['', 'Todos los estados'], ['activos', 'Activos'], ['cerrados', 'Cerrados'], ...states.map((s) => [s, s])], filter)}</select></form>${search()}</div>
+ ${table(
+   ['Ticket', 'Asunto', 'Cliente', 'Estado', 'Acciones'],
+   visible.map((t) => {
+     const agentCell =
+       user.rol === 'ADMIN' && t.soporte_id
+         ? `<a href="/tickets?agente=${Number(t.soporte_id)}">${e(t.agente)}</a>`
+         : user.rol === 'ADMIN' && t.departamento_id
+           ? `<a href="/tickets?departamento=${Number(t.departamento_id)}">${e(t.departamento)}</a>`
+           : e(t.agente || t.departamento || 'Sin asignar');
+     const actionHtml = `<div class="actions"><a class="icon-btn" href="/tickets/${t.id}" title="Ver detalle" aria-label="Ver ticket ${t.id}">${icon('Eye')}</a>${
+       user.rol === 'ADMIN'
+         ? `<form method="post" action="/tickets/${t.id}">${csrf(token)}<button class="icon-btn danger" name="action" value="eliminar" title="Eliminar ticket" aria-label="Eliminar ticket ${t.id}" data-confirm="Se eliminará el ticket #${t.id} y todo su historial." data-confirm-title="Eliminar ticket">${icon('Trash2')}</button></form>`
+         : ''
+     }</div>`;
+     const drawerBody = `<div class="drawer-section"><dl class="drawer-dl"><dt>Cliente</dt><dd>${customerLink(user, t)}</dd><dt>Agente / Cola</dt><dd>${agentCell}</dd><dt>Categoría</dt><dd>${e(t.categoria || '—')}</dd><dt>Actualización</dt><dd>${e(t.actualizado_en ?? t.creado_en)}</dd></dl></div>`;
+     const drawerFoot = `<a class="btn" href="/tickets/${t.id}">${icon('ArrowUpRight')}Abrir ticket</a>${actionHtml}`;
+     return {
+       cells: [
+         '#' + t.id,
+         `<a href="/tickets/${t.id}">${e(t.asunto)}</a>`,
+         customerLink(user, t),
+         badge(t.estado),
+         actionHtml,
+       ],
+       search: [t.id, t.asunto, t.categoria, t.cliente, t.agente, t.departamento, t.estado].join(' '),
+       drawer: {
+         sub: `Ticket #${t.id} · ${t.categoria || 'Soporte'}`,
+         title: String(t.asunto),
+         badgeHtml: badge(t.estado),
+         body: drawerBody,
+         foot: drawerFoot,
+       },
+     };
+   }),
+ )}</section>`
+  );
+}
+export function customerLink(user: User, t: Ticket) {
+  const allowed =
+    user.rol === 'ADMIN' || (user.rol === 'SOPORTE' ? t.asesor === user.id : t.usuario_id === user.id);
+  return allowed ? `<a href="/clientes/${Number(t.usuario_id)}">${e(t.cliente)}</a>` : e(t.cliente);
+}
+
+function chipSlug(val: string) {
+  return String(val)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+function companyTypeChip(raw: unknown, href?: string) {
+  const text = String(raw || '').trim();
+  if (!text) return '—';
+  const cls = `crm-chip crm-size size-${chipSlug(text)}`;
+  return href ? `<a class="${cls}" href="${href}">${e(text)}</a>` : `<span class="${cls}">${e(text)}</span>`;
+}
+function segmentChip(raw: unknown, href?: string) {
+  const text = String(raw || '').trim();
+  if (!text) return '—';
+  const cls = `crm-chip crm-seg seg-${chipSlug(text)}`;
+  const label = e(segmentLabels[text] ?? text);
+  return href ? `<a class="${cls}" href="${href}">${label}</a>` : `<span class="${cls}">${label}</span>`;
+}
+function accountStageChip(raw: unknown, href?: string) {
+  const text = String(raw || '').trim();
+  if (!text) return '—';
+  const cls = `crm-chip crm-stage stg-${chipSlug(text)}`;
+  return href ? `<a class="${cls}" href="${href}">${e(text)}</a>` : `<span class="${cls}">${e(text)}</span>`;
+}
+
+function accountAvatar(name: string) {
+  const text = String(name || '?').trim();
+  const letters =
+    text
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0] || '')
+      .join('')
+      .toUpperCase() || '?';
+  let sum = 0;
+  for (let i = 0; i < text.length; i++) sum = (sum + text.charCodeAt(i)) % 6;
+  return `<i class="acct-avatar c${sum}" aria-hidden="true">${e(letters)}</i>`;
+}
+
+export function customerPage(
+  user: User,
+  c: User,
+  benefits: Benefit[],
+  tickets: Ticket[],
+  contacts: Record<string, unknown>[] = [],
+  opportunities: Record<string, unknown>[] = [],
+  token = '',
+) {
+  const admin = user.rol === 'ADMIN',
+    staff = admin || user.rol === 'SOPORTE';
+  const plpActive = !isPlpHibernating();
+  const cases = '/tickets?cliente=' + c.id;
+  const agent =
+    admin && c.agente_id
+      ? `<a href="/portal/clientes?agente=${c.agente_id}">${e(c.agente)}</a>`
+      : e(c.agente || 'Sin asignar');
+  const actions = staff
+    ? `<div class="row"><a class="btn" href="/portal/oportunidades?cliente=${c.id}&amp;nuevo=1">${icon('Plus')}Nueva oportunidad</a><a class="btn secondary" href="/tickets/nuevo?cliente=${c.id}">${icon('Ticket')}Crear ticket</a></div>`
+    : c.agente_id
+      ? newTicket
+      : '';
+  const dossierBtn = (href: string, symbol: string, label: string) =>
+    `<a class="icon-btn" href="${href}" title="${e(label)}" aria-label="${e(label)}">${icon(symbol)}</a>`;
+  const dossierActions =
+    (admin ? dossierBtn(`/portal/clientes?editar=${c.id}`, 'Pencil', 'Editar cuenta') : '') +
+    (staff && plpActive
+      ? dossierBtn(`/portal/clientes?ajuste=${c.id}`, 'SlidersHorizontal', admin ? 'Ajustar nivel VIP' : 'Solicitar cambio de nivel VIP')
+      : '') +
+    (admin && plpActive ? dossierBtn(`/portal/aprobaciones?cliente=${c.id}`, 'ListChecks', 'Aprobaciones') : '') +
+    (admin ? dossierBtn(`/portal/auditoria?usuario=${c.id}`, 'History', 'Auditoría') : '');
+  const tags = String(c.etiquetas ?? '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const primaryContact = contacts[0];
+  const contactEmail = primaryContact?.correo || c.email;
+  const contactPhone = primaryContact?.telefono || c.telefono;
+  const crmDetails = [
+    ['Nombre o razón social', e(c.nombre_empresa || c.nombre)],
+    ['ID / NIT', e(c.tax_id || '—')],
+    [
+      'Tipo de empresa',
+      c.tipo_empresa
+        ? companyTypeChip(c.tipo_empresa, `/portal/clientes?tipo_empresa=${encodeURIComponent(String(c.tipo_empresa))}`)
+        : '—',
+    ],
+    [
+      'Segmento (vertical)',
+      c.segmento_vertical
+        ? segmentChip(c.segmento_vertical, `/portal/clientes?segmento=${encodeURIComponent(String(c.segmento_vertical))}`)
+        : '—',
+    ],
+    [
+      'Estado de cuenta',
+      c.tipo_cuenta
+        ? accountStageChip(c.tipo_cuenta, `/portal/clientes?tipo_cuenta=${encodeURIComponent(String(c.tipo_cuenta))}`)
+        : '—',
+    ],
+    ['Fuente de contacto', e(c.fuente_contacto || '—')],
+    ['Correo electrónico', e(contactEmail || '—')],
+    ['Teléfono', e(contactPhone || '—')],
+  ];
+  const contactRows = contacts.map((ct) => [
+    e(ct.nombre),
+    ct.cargo ? `<span class="pill">${e(ct.cargo)}</span>` : '—',
+    e(ct.telefono || '—'),
+    e(ct.correo || '—'),
+    ...(staff && token
+      ? [
+          `<div class="actions"><form method="post" action="/clientes/${c.id}/contactos">${csrf(token)}<input type="hidden" name="contact_id" value="${Number(ct.id)}"><button class="icon-btn danger" name="action" value="eliminar" title="Eliminar contacto" aria-label="Eliminar contacto" data-confirm="¿Eliminar a ${e(ct.nombre)} de los contactos asociados?" data-confirm-title="Eliminar contacto">${icon('Trash2')}</button></form></div>`,
+        ]
+      : []),
+  ]);
+  const addContactForm =
+    staff && token
+      ? `<details class="add-contact"><summary>+ Agregar contacto asociado</summary><form class="fields" method="post" action="/clientes/${c.id}/contactos">${csrf(token)}<div class="form-grid"><label>Nombre contacto<input name="nombre" required maxlength="150"></label><label>Teléfono<input name="telefono" type="tel" maxlength="50"></label><label>Correo asociado<input name="correo" type="email" maxlength="254"></label><label>Cargo del contacto<select name="cargo"><option value="">Seleccionar</option>${contactRoles.map((r) => `<option value="${r}">${e(r)}</option>`).join('')}</select></label></div><div class="row"><button name="action" value="guardar">${icon('Plus')}Guardar contacto</button></div></form></details>`
+      : '';
+  const oppCard = staff
+    ? `<article class="card"><div class="row"><h2>Oportunidades</h2><a href="/portal/oportunidades?cliente=${c.id}">Ver todas ${icon('ArrowRight')}</a></div>${table(
+        ['Cierre', 'Líneas de solución', 'Asesor', 'Estado'],
+        opportunities.map((o) => [
+          e(o.fecha_cierre),
+          e(o.lineas_solucion),
+          e(o.asesor),
+          badge(String(o.estado)),
+        ]),
+      ).replace('id="no-results"', '')}</article>`
+    : '';
+  const openTickets = tickets.filter((t) => !isClosed(t.estado)).length;
+  const recentTickets = `<article class="card"><div class="row"><h2>Tickets recientes</h2><a href="${cases}">Ver todos ${icon('ArrowRight')}</a></div>${ticketTable(tickets.slice(0, 5)).replace('id="no-results"', '')}</article>`;
+  const plpSection = plpActive ? `<details class="card plp-panel">
+ <summary><div class="plp-summary"><i>${icon('Crown')}</i><div><b>Programa PLP · Fidelización y soporte</b><small>Nivel ${e(c.nivel || 'PLATA')}${c.nivel_proyectado ? ' → ' + e(c.nivel_proyectado) : ''} · ${openTickets} ticket${openTickets === 1 ? '' : 's'} · ${benefits.length} beneficios</small></div></div></summary>
+ <div class="plp-content">
+ <section class="metrics">${metric('Tickets abiertos', openTickets, 'Inbox', cases + '&amp;estado=activos')}${metric('Beneficios VIP', benefits.length, 'Gift', '#vip')}</section>
+ ${recentTickets}
+ <div class="row heading"><h2 id="vip">Beneficios VIP</h2>${admin ? `<a href="/portal/catalogo">Gestionar catálogo ${icon('ArrowRight')}</a>` : ''}</div><section class="vip-list">${benefitList(benefits)}</section>
+ </div></details>` : recentTickets;
+  return (
+    `<div class="row heading"><div class="acct-title">${accountAvatar(c.nombre)}<div><h1>${e(c.nombre)}</h1>${tags.length ? `<div class="pills">${tags.map((t) => `<span class="tag-pill">${e(t)}</span>`).join('')}</div>` : ''}</div></div>${actions}</div>` +
+    `<article class="card dossier"><div><small>Propietario</small><strong>${agent}</strong>${e(c.departamento || '')}</div>
+ <div><small>Clasificación</small><strong>${e(c.tipo_empresa || 'Sin tipo')}</strong>${e([segmentLabels[c.segmento_vertical] ?? c.segmento_vertical, c.tipo_cuenta].filter(Boolean).join(' · ') || 'Sin segmento')}</div>
+ <div><small>Contacto principal</small><strong>${e(primaryContact?.nombre || contactEmail || '—')}</strong>${e([primaryContact?.nombre ? contactEmail : '', contactPhone].filter(Boolean).join(' · '))}</div>
+ ${
+   dossierActions
+     ? `<div><small>Acciones rápidas</small><div class="actions">${dossierActions}</div></div>`
+     : ''
+ }</article>
+ <article class="card"><h2>Detalles de la cuenta</h2><div class="crm-grid">${crmDetails.map(([k, v]) => `<div><small>${e(k)}</small><b>${v}</b></div>`).join('')}</div></article>
+ <article class="card" id="contactos"><div class="row"><h2>Contactos asociados (${contacts.length})</h2></div>${table(
+   staff && token ? ['Nombre', 'Cargo', 'Teléfono', 'Correo', 'Acciones'] : ['Nombre', 'Cargo', 'Teléfono', 'Correo'],
+   contactRows,
+ ).replace('id="no-results"', '')}${addContactForm}</article>
+ ${oppCard}
+ ${plpSection}`
+  );
+}
+
+function formatChangeValue(value: unknown) {
+  if (value == null || value === '') return '—';
+  const text = String(value);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (Object.hasOwn(parsed, 'nivel')) return 'Nivel: ' + e(parsed.nivel);
+    }
+  } catch {}
+  return e(text);
+}
+
+const compactColumns: Record<string, string[]> = {
+  oportunidades: ['ID', 'NIT', 'Cuenta', 'Valor', 'Fecha de creación', 'Estado', 'Probabilidad'],
+  clientes: ['NIT', 'Cuenta', 'Estado de cuenta', 'Tipo', 'Segmento'],
+  usuarios: ['Usuario', 'Rol', 'Departamento', 'Cuentas', 'Tickets'],
+  agentes: ['Agente', 'Departamento', 'Clientes', 'Tickets'],
+  departamentos: ['Departamento', 'Agentes', 'Tickets'],
+  registros: ['Empresa', 'Perfil', 'Estado'],
+  aprobaciones: ['Cliente', 'Cambio', 'Nuevo', 'Estado'],
+  catalogo: ['Beneficio', 'Niveles', 'Individuales'],
+  auditoria: ['Fecha', 'Usuario', 'Evento'],
+  noticias: ['Título', 'Categoría', 'Estado'],
+};
+const longFields = new Set(['Descripción', 'Mensaje', 'Contenido', 'Motivo', 'Resumen']);
+const statFields = new Set(['Tickets', 'Clientes', 'Cuentas', 'Agentes', 'Individuales']);
+
+export function records(
+  title: string,
+  rows: Record<string, unknown>[],
+  tools: string,
+  actions: (row: Record<string, unknown>) => string,
+  admin: boolean,
+  key = '',
+) {
+  const accounts = key === 'clientes';
+  const opportunities = key === 'oportunidades';
+  const selectAccounts = accounts && admin;
+  const allKeys = Object.keys(rows[0] ?? {}).filter((k) => !k.startsWith('_'));
+  const preferred = compactColumns[key];
+  const visibleKeys = preferred
+    ? preferred.filter((k) => allKeys.includes(k))
+    : allKeys;
+  const keys = accounts || opportunities ? compactColumns[key] : visibleKeys.length ? visibleKeys : allKeys;
+  const labels = accounts ? ['NIT', 'Razón social / Nombre', 'Estado', 'Tipo', 'Segmento'] : keys;
+  const editable = rows.some((row) => actions(row));
+  const actionsColumn = editable && !accounts && !opportunities;
+
+  function renderCell(row: Record<string, unknown>, k: string) {
+    const raw = row[k];
+    const value = e(raw ?? '—');
+    if (opportunities) {
+      if (k === 'ID') return `<button type="button" class="opportunity-id" data-open-record aria-label="Ver oportunidad ${Number(row._id)}">#${Number(row._id)}</button>`;
+      if (k === 'Cuenta' && row._cliente) return `<a href="/clientes/${Number(row._cliente)}">${value}</a>`;
+      if (k === 'Estado' && raw) return `<span class="opportunity-state">${e(opportunityStateLabel(String(raw)))}</span>`;
+      if (k === 'Probabilidad') {
+        const chance = opportunityProbability(row._dias);
+        if (!chance) return '—';
+        return `<span class="opportunity-probability probability-${chance.code.toLowerCase()}" title="${chance.days} ${chance.days === 1 ? 'día' : 'días'} desde la creación">${chance.label}</span>`;
+      }
+    }
+    if (accounts && k === 'Cuenta') {
+      const name = String(row.Empresa || raw || row.Cliente || '—');
+      return `<a class="acct-cell" href="/clientes/${Number(row._cliente ?? row._id)}">${accountAvatar(name)}<span>${e(name)}</span></a>`;
+    }
+    if ((k === 'Cliente' || k === 'Empresa') && row._cliente)
+      return `<a href="/clientes/${Number(row._cliente)}">${value}</a>`;
+    if (k === 'Tipo' && raw && key === 'clientes')
+      return companyTypeChip(raw, `/portal/clientes?tipo_empresa=${encodeURIComponent(String(raw))}`);
+    if (k === 'Segmento' && raw && key === 'clientes')
+      return segmentChip(raw, `/portal/clientes?segmento=${encodeURIComponent(String(raw))}`);
+    if (k === 'Estado de cuenta' && raw && key === 'clientes')
+      return accountStageChip(raw, `/portal/clientes?tipo_cuenta=${encodeURIComponent(String(raw))}`);
+    if (k === 'Etiquetas' && raw)
+      return `<div class="pills">${String(raw)
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => `<span class="tag-pill">${e(t)}</span>`)
+        .join('')}</div>`;
+    if (admin && k === 'Rol' && raw) {
+      const label = raw === 'ADMIN' ? 'Administrador' : raw === 'SOPORTE' ? 'Agente' : String(raw);
+      return `<a class="pill" href="/portal/usuarios?rol=${e(raw)}">${e(label)}</a>`;
+    }
+    if (admin && (k === 'Agente' || k === 'Solicitante') && row._agente && raw)
+      return `<a href="/portal/clientes?agente=${Number(row._agente)}">${value}</a>`;
+    if (admin && k === 'Asesor' && row._agente && raw)
+      return `<a href="/portal/oportunidades?agente=${Number(row._agente)}">${value}</a>`;
+    if (admin && k === 'Departamento' && row._departamento && raw)
+      return `<a href="/portal/agentes?departamento=${Number(row._departamento)}">${value}</a>`;
+    if (admin && k === 'Usuario' && row._usuario) {
+      const href =
+        row._rol === 'CLIENTE'
+          ? '/clientes/' + Number(row._usuario)
+          : row._rol === 'SOPORTE'
+            ? '/portal/clientes?agente=' + Number(row._usuario)
+            : '/portal/auditoria?usuario=' + Number(row._usuario);
+      return `<a href="${href}">${value}</a>`;
+    }
+    if ((k === 'Nivel' || k === 'Proyección') && ['PLATA', 'ORO', 'DIAMANTE'].includes(String(raw)))
+      return `<a class="pill" href="/portal/clientes?nivel=${e(raw)}">${value}</a>`;
+    if (admin && k === 'Niveles' && raw)
+      return `<div class="pills">${String(raw)
+        .split(',')
+        .filter(Boolean)
+        .map((tier) => `<a class="pill" href="/portal/clientes?nivel=${e(tier)}">${e(tier)}</a>`)
+        .join('')}</div>`;
+    if (k === 'Tickets') {
+      if (key === 'clientes' && row._cliente)
+        return `<a class="pill" href="/tickets?cliente=${Number(row._cliente)}">${value}</a>`;
+      if (admin && (key === 'agentes' || key === 'usuarios') && row._agente)
+        return `<a class="pill" href="/tickets?agente=${Number(row._agente)}">${value}</a>`;
+      if (admin && key === 'departamentos' && row._departamento)
+        return `<a class="pill" href="/tickets?departamento=${Number(row._departamento)}">${value}</a>`;
+    }
+    if (admin && (k === 'Clientes' || k === 'Cuentas') && row._agente)
+      return `<a class="pill" href="/portal/clientes?agente=${Number(row._agente)}">${value}</a>`;
+    if (admin && k === 'Agentes' && row._departamento)
+      return `<a class="pill" href="/portal/agentes?departamento=${Number(row._departamento)}">${value}</a>`;
+    if (k === 'Estado' && raw) return badge(String(raw));
+    if (key === 'aprobaciones' && (k === 'Anterior' || k === 'Nuevo')) return formatChangeValue(raw);
+    return k === 'Valor' ? money(Number(raw)) : value;
+  }
+
+  return (
+    heading(title, tools) +
+    `<article class="card${accounts ? ' accounts-table' : ''}${opportunities ? ' opportunities-table' : ''}">${!accounts && rows.length ? `<div class="row table-bar compact-bar">${search()}<span class="count-chip">${rows.length} ${rows.length === 1 && opportunities ? 'oportunidad' : e(title.toLowerCase())}</span></div>` : ''}${table(
+      actionsColumn ? [...labels, 'Acciones'] : labels,
+      rows.map((row) => {
+        const rowActions = editable ? actions(row) : '';
+        const titleKey =
+          ['Cuenta', 'Cliente', 'Usuario', 'Agente', 'Departamento', 'Empresa', 'Factura', 'Beneficio', 'Título', 'Evento'].find(
+            (k) => row[k],
+          ) ?? keys[0];
+        const rowTitle = String(row[titleKey] ?? title);
+        const subKey = ['Correo', 'Categoría', 'Fecha', 'Documento', 'Línea'].find(
+          (k) => k !== titleKey && row[k],
+        );
+        const rowSub = subKey ? String(row[subKey]) : title;
+        const badgeKey = ['Estado', 'Nivel', 'Rol'].find((k) => row[k]);
+        const badgeHtml = badgeKey ? renderCell(row, badgeKey) : '';
+        const stats = allKeys.filter((k) => statFields.has(k));
+        const detailKeys = allKeys.filter(
+          (k) => !longFields.has(k) && !statFields.has(k) && k !== titleKey && k !== badgeKey && !(opportunities && k === 'ID'),
+        );
+        if (opportunities) detailKeys.push('Probabilidad');
+        const noteKeys = allKeys.filter((k) => longFields.has(k) && row[k]);
+        const statsHtml = stats.length
+          ? `<div class="drawer-stats">${stats.map((k) => `<div class="drawer-stat"><span>${e(k)}</span><strong>${renderCell(row, k)}</strong></div>`).join('')}</div>`
+          : '';
+        const detailsHtml = detailKeys.length
+          ? `<div class="drawer-section"><dl class="drawer-dl">${detailKeys.map((k) => `<dt>${e(k)}</dt><dd>${renderCell(row, k)}</dd>`).join('')}</dl></div>`
+          : '';
+        const notesHtml = noteKeys
+          .map((k) => `<div class="drawer-note"><small>${e(k)}</small><p>${e(row[k])}</p></div>`)
+          .join('');
+        const primaryCta =
+          key === 'clientes' && row._cliente
+            ? `<a class="btn" href="/clientes/${Number(row._cliente)}">${icon('ArrowUpRight')}Abrir ficha</a>`
+            : (key === 'agentes' || key === 'usuarios') && row._agente
+              ? `<a class="btn" href="/portal/clientes?agente=${Number(row._agente)}">${icon('ArrowUpRight')}Ver cuentas</a>`
+              : key === 'departamentos' && row._departamento
+                ? `<a class="btn" href="/portal/usuarios?departamento=${Number(row._departamento)}">${icon('ArrowUpRight')}Ver usuarios</a>`
+                : '';
+        return {
+          cells: [
+            ...(selectAccounts ? [checkbox(`form="accounts-delete" name="cuentas" value="${Number(row._id)}" data-select-account aria-label="Seleccionar ${e(row.Empresa || rowTitle)}"`)] : []),
+            ...keys.map((k) => renderCell(row, k)),
+            ...(actionsColumn ? [rowActions] : []),
+          ],
+          search: allKeys.map((k) => String(row[k] ?? '')).join(' ') + (opportunities ? ' ' + opportunityStateLabel(String(row.Estado)) + ' ' + (opportunityProbability(row._dias)?.label ?? '') : ''),
+          drawer: {
+            sub: opportunities ? 'Oportunidad #' + Number(row._id) : rowSub,
+            title: rowTitle,
+            badgeHtml,
+            body: statsHtml + detailsHtml + notesHtml,
+            foot: primaryCta + rowActions,
+          },
+        };
+      }),
+      selectAccounts,
+      opportunities ? 'Sin oportunidades para mostrar.' : undefined,
+    )}</article>`
+  );
+}
+export function benefitList(items: Benefit[]) {
+  return items.length
+    ? items
+        .map(
+          (b) =>
+            `<article class="card benefit">${icon('Gift')}<h2>${e(b.nombre)}</h2><p>${e(b.descripcion)}</p></article>`,
+        )
+        .join('')
+    : '<p>Sin beneficios asignados.</p>';
+}
+export function profile(user: User, token: string, error = '') {
+  return (
+    heading('Mi perfil') +
+    `<div class="profile-grid">
+ <form class="card fields" method="post" action="/perfil"><h2>Datos de la cuenta</h2>${csrf(token)}<label>Nombre<input name="nombre" required maxlength="${user.rol === 'CLIENTE' ? 180 : 100}" value="${e(user.nombre)}"></label><label>Teléfono<input name="telefono" type="tel" maxlength="50" value="${e(user.telefono ?? '')}"></label><label>NIT o cédula<input name="tax_id" maxlength="50" value="${e(user.tax_id ?? '')}"></label><label>Correo<input readonly value="${e(user.email)}"></label><label>Perfil<input readonly value="${roles[user.rol]}"></label><button name="action" value="datos">Guardar datos</button></form>
+ <form class="card fields" method="post" action="/perfil"><h2>Seguridad y contraseña</h2>${error ? `<p role="alert">${e(error)}</p>` : ''}${csrf(token)}<label>Contraseña actual<input name="actual" type="password" required autocomplete="current-password" maxlength="256"></label><label>Nueva contraseña · mínimo 8 caracteres con letras y números<input name="nueva" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><label>Confirmar nueva contraseña<input name="confirmar" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label><button name="action" value="password">${icon('KeyRound')}Cambiar contraseña</button></form>
+ </div>`
+  );
+}
