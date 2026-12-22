@@ -621,6 +621,8 @@ export function commercialDashboard(
     return `<section class="card"><h1>Tablero comercial</h1><p>Tu perfil no tiene módulos comerciales habilitados.</p></section>`;
   }
   const teamAccess = canViewCommercialTeam(user);
+  const advisors = executives.filter((executive) => executive.rol === 'SOPORTE' && executive.perfil_corporativo === 'EJECUTIVO_CORP');
+  const advisorIds = new Set(advisors.map((advisor) => Number(advisor.id)));
   const personal = isCommercialExecutive(user);
   const accountOwner = commercialAccountOwnerColumn(user);
   const opportunityOwner = (row: Record<string, unknown>) => commercialOpportunityOwnerId(user, row.asesor_id, row.creada_por, row.tienda);
@@ -686,7 +688,7 @@ export function commercialDashboard(
     ${[...filterParams].filter(([key]) => key !== 'ejecutivo').map(([key, value]) =>
       `<input type="hidden" name="${e(key)}" value="${e(value)}">`,
     ).join('')}
-    <select id="bi-ejecutivo" name="ejecutivo" aria-label="Filtrar por asesor"><option value="">Todos los asesores</option>${executives.map((ex) =>
+    <select id="bi-ejecutivo" name="ejecutivo" aria-label="Filtrar por asesor"><option value="">Todos los asesores</option>${advisors.map((ex) =>
       choices(Number(ex.id), filters.ejecutivo, ex.nombre),
     ).join('')}</select>
     <noscript><button type="submit" class="co-action">Aplicar</button></noscript>
@@ -835,8 +837,15 @@ export function commercialDashboard(
       target: Number(executive.meta ?? 0),
     };
   });
+  const advisorName = (id: number, name: string, withAvatar = false) => {
+    const label = withAvatar ? accountAvatar(name) + `<span>${e(name)}</span>` : e(name);
+    const style = withAvatar ? ' class="acct-cell"' : '';
+    return !teamAccess || advisorIds.has(id)
+      ? `<a${style} href="${dashboardLink(id)}">${label}</a>`
+      : `<span${style}>${label}</span>`;
+  };
   const executiveRows = team.map((row) =>
-    `<tr><th scope="row">${row.id ? `<a class="acct-cell" href="${dashboardLink(row.id)}">${accountAvatar(row.name)}<span>${e(row.name)}</span></a>` : e(row.name)}</th>
+    `<tr><th scope="row">${row.id ? advisorName(row.id, row.name, true) : e(row.name)}</th>
     <td>${row.accounts}</td><td>${row.impacted}</td><td>${percentage(row.impacted, row.accounts)}</td><td>${row.conversion}</td><td>${row.activeCount}</td><td>${money(row.value)}</td><td>${row.target ? money(row.target) : '—'}</td><td>${row.target ? ratio(row.value / row.target) : '—'}</td><td>${money(row.won)}</td></tr>`,
   ).join('');
   const performance = `<article class="co-card" id="equipo" aria-labelledby="executive-title">
@@ -852,7 +861,7 @@ export function commercialDashboard(
   const ranking = `<article class="co-card">
     <header class="co-card-heading"><h2>${icon('Trophy')}Quién impulsa el forecast</h2></header>
     ${ranked.length ? `<ol class="co-ranking">${ranked.map((row) =>
-      `<li><div><a href="${dashboardLink(row.id)}">${e(row.name)}</a><strong>${money(row.value)}</strong></div><span class="co-bar" role="meter" aria-label="Forecast de ${e(row.name)}" aria-valuemin="0" aria-valuemax="${rankMax}" aria-valuenow="${row.value}" aria-valuetext="${money(row.value)}"><i style="width:${percent(row.value, rankMax)}%"></i></span></li>`,
+      `<li><div>${advisorName(row.id, row.name)}<strong>${money(row.value)}</strong></div><span class="co-bar" role="meter" aria-label="Forecast de ${e(row.name)}" aria-valuemin="0" aria-valuemax="${rankMax}" aria-valuenow="${row.value}" aria-valuetext="${money(row.value)}"><i style="width:${percent(row.value, rankMax)}%"></i></span></li>`,
     ).join('')}</ol>` : '<div class="co-empty">El ranking aparecerá cuando haya forecast activo.</div>'}
   </article>`;
 

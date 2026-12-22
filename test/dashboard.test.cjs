@@ -33,7 +33,14 @@ test('el filtro rápido de asesores conserva los filtros y respeta el acceso al 
   const inputs = {
     ...data,
     filters: { ...data.filters, desde: '2026-12-01', hasta: '2026-12-15' },
-    executives: [{ id: 3, nombre: 'Laura' }, { id: 4, nombre: 'Carlos' }],
+    executives: [
+      { id: 3, nombre: 'Laura', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP' },
+      { id: 4, nombre: 'Carlos', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP' },
+      { id: 5, nombre: 'Jefatura', rol: 'SOPORTE', perfil_corporativo: 'JEFE' },
+      { id: 6, nombre: 'Coordinación', rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO' },
+      { id: 7, nombre: 'Administración', rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN' },
+      { id: 8, nombre: 'Tienda', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_B2B_STORE' },
+    ],
   };
   for (const user of [{ rol: 'ADMIN' }, { rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO' }]) {
     const html = commercialDashboard(user, inputs);
@@ -44,6 +51,7 @@ test('el filtro rápido de asesores conserva los filtros y respeta el acceso al 
     assert.match(filter, /name="ejecutivo" aria-label="Filtrar por asesor"/);
     assert.match(filter, /<option value="">Todos los asesores<\/option>/);
     assert.match(filter, /<option value="3" selected>Laura<\/option><option value="4">Carlos<\/option>/);
+    assert.equal([...filter.matchAll(/<option/g)].length, 3);
     const panel = html.match(/<form class="co-filters"[\s\S]*?<\/form>/)[0];
     assert.match(panel, /type="hidden" name="ejecutivo" value="3"/);
   }
@@ -57,7 +65,10 @@ test('el ranking ordena el forecast activo y conserva los filtros en sus enlaces
   const html = commercialDashboard({ rol: 'ADMIN', nombre: 'Ana', id: 2 }, {
     filters: { categoria: 'SALUD', desde: '2026-12-01', hasta: '2026-12-15' },
     accounts: [],
-    executives: [{ id: 3, nombre: 'Laura', rol: 'SOPORTE' }, { id: 4, nombre: 'Carlos', rol: 'SOPORTE' }],
+    executives: [
+      { id: 3, nombre: 'Laura', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP' },
+      { id: 4, nombre: 'Carlos', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP' },
+    ],
     opportunities: [
       { asesor_id: 3, estado: 'COTIZADA', valor_estimado: 20 },
       { asesor_id: 4, estado: 'NUEVA', valor_estimado: 80 },

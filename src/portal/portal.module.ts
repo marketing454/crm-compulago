@@ -250,12 +250,19 @@ class PortalController {
       : reply.code(HttpStatus.NOT_FOUND).send();
   }
 
-  private commercialData(user: User, query: Record<string, string>) {
+  private async commercialData(user: User, query: Record<string, string>, corporateAdvisorsOnly = false) {
     const dateRe = /^\d{4}-\d\d-\d\d$/;
     const desde = dateRe.test(query.desde ?? '') ? query.desde : undefined;
     const hasta = dateRe.test(query.hasta ?? '') ? query.hasta : undefined;
     const categoria = verticalSegments.includes(query.categoria ?? '') ? query.categoria : undefined;
-    const ejecutivo = canViewCommercialTeam(user) ? positiveInt(query.ejecutivo) || undefined : undefined;
+    let ejecutivo = canViewCommercialTeam(user) ? positiveInt(query.ejecutivo) || undefined : undefined;
+    if (corporateAdvisorsOnly && ejecutivo) {
+      const [advisor] = await this.store.query(
+        "SELECT id FROM usuarios WHERE id=? AND rol='SOPORTE' AND perfil_corporativo='EJECUTIVO_CORP'",
+        [ejecutivo],
+      );
+      if (!advisor) ejecutivo = undefined;
+    }
     return this.store.commercialSummary(user, { desde, hasta, categoria, ejecutivo });
   }
 
@@ -723,7 +730,7 @@ class PortalController {
     if (!user) return reply.redirect('/login', HttpStatus.FOUND);
     const query = (request.query ?? {}) as Record<string, string>;
     if (user.rol !== 'CLIENTE') {
-      const data = await this.commercialData(user, query);
+      const data = await this.commercialData(user, query, true);
       return this.render(reply, request, user, 'Tablero comercial', commercialDashboard(user, data));
     }
     if (isPlpHibernating()) return reply.redirect('/perfil', HttpStatus.FOUND);
