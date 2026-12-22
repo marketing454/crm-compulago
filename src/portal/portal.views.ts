@@ -735,10 +735,6 @@ export function commercialDashboard(
   const scopedExecutives = executives.filter((executive) => !filters.ejecutivo || Number(executive.id) === filters.ejecutivo);
   const selectedAdvisorName = teamAccess && filters.ejecutivo ? String(scopedExecutives[0]?.nombre ?? '').trim() : '';
   const forecastTitle = selectedAdvisorName ? `Forecast - ${selectedAdvisorName}` : 'Valor de forecast';
-  const assigned = new Set(scopedExecutives.map((executive) => Number(executive.id)));
-  const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
-  const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
-    opportunities.some((row) => !ownerKey(opportunityOwner(row)));
   const teamOverview = teamAccess && !filters.ejecutivo;
   const targetAmount = (teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? null;
   const target = Number(targetAmount ?? 0);
@@ -826,19 +822,28 @@ export function commercialDashboard(
       <span class="co-bar" aria-hidden="true"><i style="width:${percent(Number(count), accounts.length)}%"></i></span></div>`).join('')}</div>
   </article>`;
 
-  const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', meta: null }] : [])].map((executive) => {
+  const team = scopedExecutives.map((executive) => {
     const id = Number(executive.id);
-    const portfolio = accounts.filter((row) => ownerKey(row[accountOwner]) === id);
-    const assignedActive = active.filter((row) => ownerKey(opportunityOwner(row)) === id);
-    const impactedAccounts = portfolio.filter(impacted).length;
+    const portfolio = accounts.filter((row) => Number(row[accountOwner]) === id);
+    const assignedActive = active.filter((row) => Number(opportunityOwner(row)) === id);
     return {
-      id, name: String(executive.nombre), accounts: portfolio.length, impacted: impactedAccounts,
-      conversion: percentage(portfolio.filter(reachedForecast).length, impactedAccounts),
+      id, name: String(executive.nombre), accounts: portfolio.length, impacted: portfolio.filter(impacted).length,
+      reached: portfolio.filter(reachedForecast).length,
       activeCount: assignedActive.length, value: sum(assignedActive),
-      won: sum(won.filter((row) => ownerKey(opportunityOwner(row)) === id)),
+      won: sum(won.filter((row) => Number(opportunityOwner(row)) === id)),
       target: Number(executive.meta ?? 0),
     };
   });
+  const performanceRows = team.filter((row) => personal || advisorIds.has(row.id));
+  const performanceTotal = performanceRows.reduce((total, row) => ({
+    accounts: total.accounts + row.accounts,
+    impacted: total.impacted + row.impacted,
+    reached: total.reached + row.reached,
+    activeCount: total.activeCount + row.activeCount,
+    value: total.value + row.value,
+    won: total.won + row.won,
+    target: total.target + row.target,
+  }), { accounts: 0, impacted: 0, reached: 0, activeCount: 0, value: 0, won: 0, target: 0 });
   const advisorName = (id: number, name: string, withAvatar = false) => {
     const label = withAvatar ? accountAvatar(name) + `<span>${e(name)}</span>` : e(name);
     const style = withAvatar ? ' class="acct-cell"' : '';
@@ -846,16 +851,17 @@ export function commercialDashboard(
       ? `<a${style} href="${dashboardLink(id)}">${label}</a>`
       : `<span${style}>${label}</span>`;
   };
-  const executiveRows = team.map((row) =>
-    `<tr><th scope="row">${row.id ? advisorName(row.id, row.name, true) : e(row.name)}</th>
-    <td>${row.accounts}</td><td>${row.impacted}</td><td>${percentage(row.impacted, row.accounts)}</td><td>${row.conversion}</td><td>${row.activeCount}</td><td>${money(row.value)}</td><td>${row.target ? money(row.target) : '—'}</td><td>${row.target ? ratio(row.value / row.target) : '—'}</td><td>${money(row.won)}</td></tr>`,
+  const performanceCells = (row: typeof performanceTotal) =>
+    `<td>${row.accounts}</td><td>${row.impacted}</td><td>${percentage(row.impacted, row.accounts)}</td><td>${percentage(row.reached, row.impacted)}</td><td>${row.activeCount}</td><td>${money(row.value)}</td><td>${row.target ? money(row.target) : '—'}</td><td>${row.target ? ratio(row.value / row.target) : '—'}</td><td>${money(row.won)}</td>`;
+  const executiveRows = performanceRows.map((row) =>
+    `<tr><th scope="row">${advisorName(row.id, row.name, true)}</th>${performanceCells(row)}</tr>`,
   ).join('');
   const performance = `<article class="co-card" id="equipo" aria-labelledby="executive-title">
-    <header class="co-card-heading"><h2 id="executive-title">${personal ? 'Mi desempeño' : 'Desempeño por ejecutivo'}</h2>${personal ? '' : `<small>${countLabel(scopedExecutives.length, 'ejecutivo', 'ejecutivos')}</small>`}</header>
+    <header class="co-card-heading"><h2 id="executive-title">${personal ? 'Mi desempeño' : 'Desempeño por ejecutivo'}</h2>${personal ? '' : `<small>${countLabel(performanceRows.length, 'ejecutivo', 'ejecutivos')}</small>`}</header>
     <div class="co-table-wrap" tabindex="0" role="region" aria-labelledby="executive-title"><table class="co-table co-team-table">
       <thead><tr>${['Ejecutivo', 'Cuentas', 'Impactadas', '% impacto', '% a forecast', 'Forecast', 'Forecast activo', 'Meta', 'Cobertura', 'Ganado'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${executiveRows || '<tr><td colspan="10" class="co-priority-empty">No hay ejecutivos para mostrar.</td></tr>'}</tbody>
-      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${targetText ?? '—'}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
+      <tfoot><tr><th scope="row">Total</th>${performanceCells(performanceTotal)}</tr></tfoot>
     </table></div>
   </article>`;
   const ranked = team.filter((row) => row.id && row.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);

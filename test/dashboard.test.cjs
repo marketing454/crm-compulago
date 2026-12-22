@@ -87,6 +87,43 @@ test('el ranking ordena el forecast activo y conserva los filtros en sus enlaces
   assert.equal(query.get('hasta'), '2026-12-15');
 });
 
+test('desempeño por ejecutivo solo muestra y totaliza a los ejecutivos corporativos', () => {
+  const executives = [
+    { id: 3, nombre: 'Laura', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', meta: 1000 },
+    { id: 4, nombre: 'Carlos', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', meta: 500 },
+    { id: 5, nombre: 'Jefatura', rol: 'SOPORTE', perfil_corporativo: 'JEFE' },
+    { id: 6, nombre: 'Coordinación', rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO' },
+    { id: 7, nombre: 'Administración', rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN' },
+    { id: 8, nombre: 'Tienda', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_B2B_STORE' },
+  ];
+  const inputs = {
+    filters: {}, executives, teamGoal: 1500,
+    accounts: [
+      { agente_id: 3, tipo_cuenta: 'FORECAST' }, { agente_id: 3, tipo_cuenta: 'NUEVO' },
+      { agente_id: 4, tipo_cuenta: 'APERTURA' }, { agente_id: 5, tipo_cuenta: 'FORECAST' },
+      { agente_id: 8, tipo_cuenta: 'FORECAST' }, { agente_id: null, tipo_cuenta: 'SEGUIMIENTO' },
+    ],
+    opportunities: [
+      { asesor_id: 3, estado: 'ES', valor_estimado: 200 },
+      { asesor_id: 4, estado: 'PF', valor_estimado: 300 },
+      { asesor_id: 4, estado: 'F', valor_estimado: 120 },
+      { asesor_id: 5, estado: 'CO', valor_estimado: 900 },
+      { asesor_id: 8, estado: 'POC', valor_estimado: 100 },
+      { asesor_id: null, estado: 'F', valor_estimado: 50 },
+    ],
+  };
+  const html = commercialDashboard({ rol: 'ADMIN', id: 1 }, inputs);
+  const performance = html.match(/<article class="co-card" id="equipo"[\s\S]*?<\/article>/)[0];
+  assert.match(performance, /2 ejecutivos/);
+  assert.match(performance, /Laura/);
+  assert.match(performance, /Carlos/);
+  assert.doesNotMatch(performance, /Jefatura|Coordinación|Administración|Tienda|Sin asignar/);
+  const total = performance.match(/<tfoot>[\s\S]*?<\/tfoot>/)[0];
+  assert.deepEqual([...total.matchAll(/<td>(.*?)<\/td>/g)].map(([, value]) => value),
+    ['3', '2', '67 %', '50 %', '2', '$500', '$1.500', '0,3×', '$120']);
+  assert.match(html, /\$1\.500 de forecast activo/);
+});
+
 test('el forecast activo suma el valor completo de las cuatro etapas abiertas', () => {
   const states = ['ES', 'POC', 'CO', 'PF', 'F', 'GANADA', 'PERDIDA', 'ABANDONADA', ''];
   const values = ['1000000.25', '2000000.25', '3000000.25', '4000000.50', '5000000.00', '6000000.00', '7000000.00', '8000000.00', '9000000.00'];
