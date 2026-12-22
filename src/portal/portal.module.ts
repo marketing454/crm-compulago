@@ -25,6 +25,7 @@ import { RouteConfig } from '@nestjs/platform-fastify';
 import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
+import { crmEnv } from '../runtime-config';
 import {
   authenticatedPage,
   accountPipeline,
@@ -1368,7 +1369,7 @@ class PortalController {
         [ticket.id, file],
       );
       if (!post && !evidence(ticket).includes(file)) return reply.code(404).send();
-      data = await readFile(resolve(process.env.PLP_UPLOAD_ROOT ?? 'uploads', post ? 'seguimiento' : '', file)).catch(() => null);
+      data = await readFile(resolve(crmEnv('UPLOAD_ROOT') ?? 'uploads', post ? 'seguimiento' : '', file)).catch(() => null);
       name = post?.original_name || file;
     }
     if (!data) return reply.code(404).send();

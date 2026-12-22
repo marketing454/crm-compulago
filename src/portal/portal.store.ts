@@ -11,6 +11,7 @@ import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
+import { crmEnv } from '../runtime-config';
 
 export interface User extends RowDataPacket {
   id: number;
@@ -61,20 +62,23 @@ export class PortalStore implements OnApplicationShutdown {
   private readonly pool?: Pool;
 
   constructor() {
-    if (process.env.PLP_DB_NAME && process.env.PLP_DB_USER) {
+    const database = crmEnv('DB_NAME');
+    const user = crmEnv('DB_USER');
+    const ca = crmEnv('DB_TLS_CA');
+    if (database && user) {
       this.pool = createPool({
-        host: process.env.PLP_DB_HOST ?? '127.0.0.1',
-        port: Number(process.env.PLP_DB_PORT ?? 3306),
-        database: process.env.PLP_DB_NAME,
-        user: process.env.PLP_DB_USER,
-        password: process.env.PLP_DB_PASSWORD,
+        host: crmEnv('DB_HOST') || '127.0.0.1',
+        port: Number(crmEnv('DB_PORT') ?? 3306),
+        database,
+        user,
+        password: crmEnv('DB_PASSWORD'),
         connectionLimit: 5,
         queueLimit: 20,
         connectTimeout: 3000,
         dateStrings: true,
         charset: 'utf8mb4',
-        ...(process.env.PLP_DB_TLS_CA ? { ssl: {
-          ca: readFileSync(process.env.PLP_DB_TLS_CA, 'utf8'),
+        ...(ca ? { ssl: {
+          ca: readFileSync(ca, 'utf8'),
           rejectUnauthorized: true,
           verifyIdentity: true,
         } } : {}),
@@ -93,7 +97,7 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async query<T extends RowDataPacket>(sql: string, values: (string | number)[] = []) {
-    if (!this.pool) throw new Error('Configura una base de pruebas en PLP_DB_NAME y PLP_DB_USER.');
+    if (!this.pool) throw new Error('Configura la base de datos en CRM_DB_NAME y CRM_DB_USER.');
     const [rows] = await this.pool.execute<T[]>(sql, values);
     return rows;
   }
@@ -660,24 +664,21 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async mail(recipient: number, message: string, path: string) {
-    const {
-      PLP_SMTP_HOST: host,
-      PLP_MAIL_FROM: from,
-      PLP_SMTP_USER: user,
-      PLP_SMTP_PASSWORD: pass,
-      PLP_PORTAL_URL: url,
-    } = process.env;
+    const host = crmEnv('SMTP_HOST');
+    const from = crmEnv('MAIL_FROM');
+    const url = crmEnv('PORTAL_URL');
     if (!host || !from || !url) return;
     try {
       const [account] = await this.query<RowDataPacket>('SELECT email FROM usuarios WHERE id=?', [recipient]);
       if (!account?.email) return;
-      const port = Number(process.env.PLP_SMTP_PORT ?? 587);
+      const port = Number(crmEnv('SMTP_PORT') ?? 587);
+      const user = crmEnv('SMTP_USER');
       const smtp = createTransport({
         host,
         port,
         secure: port === 465,
         requireTLS: port !== 465,
-        auth: user ? { user, pass } : undefined,
+        auth: user ? { user, pass: crmEnv('SMTP_PASSWORD') } : undefined,
         connectionTimeout: 5000,
         socketTimeout: 10000,
       });
@@ -722,7 +723,7 @@ export class PortalStore implements OnApplicationShutdown {
     return credentialVersion(nextHash);
   }
   async createPasswordReset(email: string, ip: string) {
-    if (!process.env.PLP_SMTP_HOST || !process.env.PLP_MAIL_FROM || !process.env.PLP_PORTAL_URL) return;
+    if (!crmEnv('SMTP_HOST') || !crmEnv('MAIL_FROM') || !crmEnv('PORTAL_URL')) return;
     const user = await this.byEmail(email.toLowerCase());
     if (!user) return;
     const rawToken = randomBytes(32).toString('hex');

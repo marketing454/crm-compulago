@@ -14,14 +14,16 @@
 
 | Variable | Valor |
 | --- | --- |
-| `PLP_PORTAL_URL` | `https://crm.compulago.com` |
-| `PLP_SESSION_SECRET` | Secreto aleatorio de 32 bytes o más. Conserva el mismo valor entre despliegues para mantener las sesiones. |
-| `PLP_DB_HOST`, `PLP_DB_PORT` | Servidor y puerto MariaDB que proporciona el hosting. |
-| `PLP_DB_NAME`, `PLP_DB_USER`, `PLP_DB_PASSWORD` | Credenciales del usuario de aplicación. En cPanel, el nombre de la base y el usuario suelen incluir el prefijo de la cuenta. |
-| `PLP_DB_TLS_CA` | Obligatoria si MariaDB está en otro servidor. Ruta privada al certificado CA con el que se verifica el servidor. |
-| `PLP_SMTP_HOST`, `PLP_SMTP_PORT`, `PLP_SMTP_USER`, `PLP_SMTP_PASSWORD`, `PLP_MAIL_FROM` | Correo autenticado. Se usa TLS en 465 o STARTTLS en el puerto configurado, 587 por defecto. |
+| `CRM_PORTAL_URL` | `https://crm.compulago.com` |
+| `CRM_SESSION_SECRET` | Secreto aleatorio de 32 bytes o más. Conserva el mismo valor entre despliegues para mantener las sesiones. |
+| `CRM_DB_HOST`, `CRM_DB_PORT` | Servidor y puerto MariaDB que proporciona el hosting. |
+| `CRM_DB_NAME`, `CRM_DB_USER`, `CRM_DB_PASSWORD` | Credenciales del usuario de aplicación. En cPanel, el nombre de la base y el usuario suelen incluir el prefijo de la cuenta. |
+| `CRM_DB_TLS_CA` | Obligatoria si MariaDB está en otro servidor. Ruta privada al certificado CA con el que se verifica el servidor. |
+| `CRM_SMTP_HOST`, `CRM_SMTP_PORT`, `CRM_SMTP_USER`, `CRM_SMTP_PASSWORD`, `CRM_MAIL_FROM` | Correo autenticado. Se usa TLS en 465 o STARTTLS en el puerto configurado, 587 por defecto. |
 
-Si configuras un proxy distinto de Passenger, limita `PLP_TRUSTED_PROXIES` a las direcciones IP o redes de los proxies autorizados. La aplicación bloquea las solicitudes fuera del origen HTTPS configurado. Mantén los valores sensibles en cPanel. Para generar el secreto de sesión en una terminal privada puedes usar `node -p "require('node:crypto').randomBytes(48).toString('hex')"`.
+Si configuras un proxy distinto de Passenger, limita `CRM_TRUSTED_PROXIES` a las direcciones IP o redes de los proxies autorizados. La aplicación bloquea las solicitudes fuera del origen HTTPS configurado. Mantén los valores sensibles en cPanel. Para generar el secreto de sesión en una terminal privada puedes usar `node -p "require('node:crypto').randomBytes(48).toString('hex')"`.
+
+Las variables `CRM_` tienen prioridad sobre las variables `PLP_` de instalaciones anteriores.
 
 ## GitHub Actions
 

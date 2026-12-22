@@ -3,6 +3,7 @@ import type { FastifyReply } from 'fastify';
 import { LoyaltyModule } from './loyalty/loyalty.module';
 import { PortalModule } from './portal/portal.module';
 import { PortalStore } from './portal/portal.store';
+import { crmEnv } from './runtime-config';
 
 @Controller('health')
 class HealthController {
@@ -18,7 +19,7 @@ class HealthController {
     reply.header('Cache-Control', 'no-store');
     try {
       await this.database.readiness(process.env.NODE_ENV === 'production');
-      const revision = process.env.PLP_RELEASE ?? '';
+      const revision = crmEnv('RELEASE') ?? '';
       return { status: 'ok', release: /^[0-9a-f]{40}$/.test(revision) ? revision : 'local' };
     } catch {
       reply.code(503);

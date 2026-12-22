@@ -2,6 +2,10 @@ import { isIP } from 'node:net';
 
 export const sessionLifetime = 30 * 60 * 1000;
 
+export function crmEnv(name: string, env: NodeJS.ProcessEnv = process.env) {
+  return env['CRM_' + name] ?? env['PLP_' + name];
+}
+
 function validProxy(value: string) {
   const [address, prefix, extra] = value.split('/');
   const family = isIP(address);
@@ -19,25 +23,25 @@ export function runtimeConfig(env: NodeJS.ProcessEnv, production = env.NODE_ENV 
     return { production, host, port } as const;
   }
   const required = (name: string) => {
-    const value = env[name];
-    if (!value?.trim()) throw new Error('Falta configurar ' + name + '.');
+    const value = crmEnv(name, env);
+    if (!value?.trim()) throw new Error('Falta configurar CRM_' + name + '.');
     return value;
   };
-  const secret = required('PLP_SESSION_SECRET');
-  if (Buffer.byteLength(secret) < 32) throw new Error('PLP_SESSION_SECRET debe tener al menos 32 bytes.');
+  const secret = required('SESSION_SECRET');
+  if (Buffer.byteLength(secret) < 32) throw new Error('CRM_SESSION_SECRET debe tener al menos 32 bytes.');
   let url: URL;
   try {
-    url = new URL(required('PLP_PORTAL_URL'));
+    url = new URL(required('PORTAL_URL'));
   } catch {
-    throw new Error('PLP_PORTAL_URL debe ser el origen HTTPS del CRM.');
+    throw new Error('CRM_PORTAL_URL debe ser el origen HTTPS del CRM.');
   }
   if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
-    throw new Error('PLP_PORTAL_URL debe ser el origen HTTPS del CRM.');
+    throw new Error('CRM_PORTAL_URL debe ser el origen HTTPS del CRM.');
   }
-  for (const name of ['PLP_DB_NAME', 'PLP_DB_USER', 'PLP_DB_PASSWORD']) required(name);
-  const databaseHost = env.PLP_DB_HOST || '127.0.0.1';
-  if (!['127.0.0.1', '::1', 'localhost'].includes(databaseHost)) required('PLP_DB_TLS_CA');
-  const proxies = (env.PLP_TRUSTED_PROXIES ?? (loopback ? '127.0.0.1,::1' : '')).split(',').map((value) => value.trim());
-  if (!proxies.every(validProxy)) throw new Error('PLP_TRUSTED_PROXIES debe listar IP o CIDR de los proxies autorizados.');
+  for (const name of ['DB_NAME', 'DB_USER', 'DB_PASSWORD']) required(name);
+  const databaseHost = crmEnv('DB_HOST', env) || '127.0.0.1';
+  if (!['127.0.0.1', '::1', 'localhost'].includes(databaseHost)) required('DB_TLS_CA');
+  const proxies = (crmEnv('TRUSTED_PROXIES', env) ?? (loopback ? '127.0.0.1,::1' : '')).split(',').map((value) => value.trim());
+  if (!proxies.every(validProxy)) throw new Error('CRM_TRUSTED_PROXIES debe listar IP o CIDR de los proxies autorizados.');
   return { production, host, port, secret, url, proxies } as const;
 }
