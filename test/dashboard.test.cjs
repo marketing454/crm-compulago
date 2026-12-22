@@ -222,12 +222,14 @@ test('el tablero usa la meta general y la meta individual según el alcance', ()
     opportunities: [{ id: 1, asesor_id: 3, creada_por: 3, estado: 'F', valor_estimado: 20000000 }],
   };
   const team = commercialDashboard(admin, inputs);
+  assert.match(team, /<h2>Valor de forecast<\/h2>/);
   assert.match(team, /Meta del equipo[\s\S]*?\$100\.000\.000/);
   assert.match(team, /aria-valuetext="20 % de la meta"/);
   assert.match(team, /<td>\$40\.000\.000<\/td>/);
   for (const [user, filters, label] of [[admin, { ejecutivo: 3 }, 'Meta del ejecutivo'], [executive, {}, 'Mi meta']]) {
     const individual = commercialDashboard(user, { ...inputs, filters, executives: user === executive ? [executive] : inputs.executives });
     assert.ok(individual.includes(label));
+    assert.ok(individual.includes(filters.ejecutivo ? '<h2>Forecast - Laura</h2>' : '<h2>Valor de forecast</h2>'));
     assert.match(individual, /aria-valuetext="50 % de la meta"/);
     assert.doesNotMatch(individual, /\$100\.000\.000/);
   }

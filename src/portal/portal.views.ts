@@ -733,6 +733,8 @@ export function commercialDashboard(
       : `<div class="co-empty co-pipeline-empty">${icon('GitPullRequest')}<p>No hay oportunidades activas en este período.</p>${canOpenOpportunity ? `<a class="co-action co-primary" href="/portal/oportunidades?nuevo=1">Nueva oportunidad ${icon('Plus')}</a>` : ''}</div>`}
   </article>`;
   const scopedExecutives = executives.filter((executive) => !filters.ejecutivo || Number(executive.id) === filters.ejecutivo);
+  const selectedAdvisorName = teamAccess && filters.ejecutivo ? String(scopedExecutives[0]?.nombre ?? '').trim() : '';
+  const forecastTitle = selectedAdvisorName ? `Forecast - ${selectedAdvisorName}` : 'Valor de forecast';
   const assigned = new Set(scopedExecutives.map((executive) => Number(executive.id)));
   const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
   const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
@@ -757,7 +759,7 @@ export function commercialDashboard(
 
   const overview = `<section class="co-pair" id="panorama" aria-label="Panorama comercial">
     <article class="co-card co-forecast">
-      <header class="co-card-heading"><h2>Valor de forecast</h2>${canVisitModulePath(user, '/metas-comerciales')
+      <header class="co-card-heading"><h2>${e(forecastTitle)}</h2>${canVisitModulePath(user, '/metas-comerciales')
         ? `<a class="co-goals-link" href="/metas-comerciales">${icon('Goal')}Configurar metas</a>` : ''}</header>
       <div class="co-forecast-main">
         <div class="co-forecast-amount co-active-value"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'negocio abierto', 'negocios abiertos')}</small></div>

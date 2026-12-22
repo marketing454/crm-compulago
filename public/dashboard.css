@@ -315,7 +315,7 @@
   color: white;
 }
 .co-forecast .co-card-heading { margin: 0; }
-.co-forecast .co-card-heading h2 { color: white; }
+.co-forecast .co-card-heading h2 { min-width: 0; color: white; overflow-wrap: anywhere; }
 .co-forecast :is(small, dt, .co-forecast-amount > span) { color: #bad6cb; }
 .co-forecast-main {
   display: grid;
