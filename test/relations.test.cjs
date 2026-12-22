@@ -313,10 +313,11 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
         NIT: '900123456',
         Soluciones: 'Computadores, Software',
         Valor: 12500000,
-        Asesor: 'Asesor',
+        Ejecutivo: 'Zuny Viña',
         Estado: 'CO',
         Descripción: 'Renovación de 20 portátiles',
       },
+      { _id: 2, ID: 2, Cuenta: 'Cuenta sin asesor', Ejecutivo: null },
     ],
     'tok',
     {},
@@ -330,7 +331,9 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
   assert.match(tableHtml, /probability-baja[^>]*>Baja/);
   assert.match(tableHtml, /data-open-record/);
   assert.deepEqual([...tableHtml.matchAll(/<th scope="col">([^<]+)/g)].map((match) => match[1]),
-    ['ID', 'NIT', 'Cuenta', 'Valor', 'Fecha de creación', 'Estado', 'Probabilidad']);
+    ['ID', 'NIT', 'Cuenta', 'Valor', 'Ejecutivo', 'Fecha de creación', 'Estado', 'Probabilidad']);
+  assert.match(tableHtml, /<td><a href="\/portal\/oportunidades\?agente=3">Zuny Viña<\/a><\/td>/);
+  assert.match(tableHtml, /<td>Sin asignar<\/td>/);
 
   const formHtml = await modulePage(
     { query: async (sql, values) => {

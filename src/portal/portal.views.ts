@@ -1305,7 +1305,7 @@ function formatChangeValue(value: unknown) {
 }
 
 const compactColumns: Record<string, string[]> = {
-  oportunidades: ['ID', 'NIT', 'Cuenta', 'Valor', 'Fecha de creación', 'Estado', 'Probabilidad'],
+  oportunidades: ['ID', 'NIT', 'Cuenta', 'Valor', 'Ejecutivo', 'Fecha de creación', 'Estado', 'Probabilidad'],
   clientes: ['NIT', 'Cuenta', 'Estado de cuenta', 'Tipo', 'Segmento'],
   usuarios: ['Usuario', 'Rol', 'Departamento', 'Cuentas', 'Tickets'],
   agentes: ['Agente', 'Departamento', 'Clientes', 'Tickets'],
@@ -1346,6 +1346,10 @@ export function records(
     if (opportunities) {
       if (k === 'ID') return `<button type="button" class="opportunity-id" data-open-record aria-label="Ver oportunidad ${Number(row._id)}">#${Number(row._id)}</button>`;
       if (k === 'Cuenta' && row._cliente) return `<a href="/clientes/${Number(row._cliente)}">${value}</a>`;
+      if (k === 'Ejecutivo') {
+        if (!raw) return 'Sin asignar';
+        return admin && row._agente ? `<a href="/portal/oportunidades?agente=${Number(row._agente)}">${value}</a>` : value;
+      }
       if (k === 'Estado' && raw) return `<span class="opportunity-state">${e(opportunityStateLabel(String(raw)))}</span>`;
       if (k === 'Probabilidad') {
         const chance = opportunityProbability(row._dias);
@@ -1379,8 +1383,6 @@ export function records(
     if (key === 'registros' && k === 'Perfil' && isCorporateProfile(raw)) return e(corporateProfiles[raw]);
     if (admin && (k === 'Agente' || k === 'Solicitante') && row._agente && raw)
       return `<a href="/portal/clientes?agente=${Number(row._agente)}">${value}</a>`;
-    if (admin && k === 'Asesor' && row._agente && raw)
-      return `<a href="/portal/oportunidades?agente=${Number(row._agente)}">${value}</a>`;
     if (admin && k === 'Departamento' && row._departamento && raw)
       return `<a href="/portal/agentes?departamento=${Number(row._departamento)}">${value}</a>`;
     if (admin && k === 'Usuario' && row._usuario) {

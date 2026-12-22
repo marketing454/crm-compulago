@@ -352,7 +352,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
           o.valor_estimado Valor,DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') \`Fecha de creación\`,
           o.estado Estado,o.lineas_solucion Soluciones,o.descripcion Descripción,o.fecha_cierre \`Fecha estimada de cierre\`,
           o.orden_compra \`Número de orden de compra\`,o.fecha_facturacion \`Fecha de facturación\`,o.numero_factura \`Número de factura\`,
-          COALESCE(u.nombre,o.asesor_nombre) Asesor
+          u.nombre Ejecutivo
           FROM oportunidades o LEFT JOIN usuarios u ON u.id=o.asesor_id ${account.join} ` +
         opportunityScope.where + ' ' +
         'ORDER BY o.id DESC',
