@@ -237,7 +237,8 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   assert.match(pipelineHtml, /<h2[^>]*>Sin estado actual<\/h2>[\s\S]*?href="\/clientes\/4"[^>]*>Cuenta sin estado/);
   assert.doesNotMatch(pipelineHtml, /data-stage-amount|Valor abierto|Referido/);
   assert.match(pipelineHtml, /data-card-field="type"[^>]*>PyME/);
-  assert.match(pipelineHtml, /data-card-field="owner"[^>]*>Ana/);
+  assert.match(pipelineHtml, /data-card-field="nit"[^>]*>[^<]*<\/dd><\/div>\s*<div><dt>Asesor<\/dt><dd data-card-field="owner"[^>]*>Ana<\/dd><\/div>\s*<\/dl>\s*<details class="pipeline-card-details">/);
+  assert.match(pipelineHtml, /data-card-field="owner"[^>]*>Sin asignar<\/dd>/);
   assert.match(pipelineHtml, /data-pipeline-search placeholder="Buscar cuenta o NIT"/);
   assert.match(pipelineHtml, /data-filter-stage="APERTURA"/);
   assert.match(pipelineHtml, /data-pipeline-summary[^>]*>2 cuentas en 7 etapas/);

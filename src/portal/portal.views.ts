@@ -417,13 +417,13 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
         <dl>
           ${pipelineCardField('company', 'Empresa', row.Empresa || name)}
           ${pipelineCardField('nit', 'ID / NIT', row.NIT)}
+          ${pipelineCardField('owner', 'Asesor', row.Agente || 'Sin asignar')}
         </dl>
         <details class="pipeline-card-details">
           <summary><span class="pipeline-details-closed">Ver detalles</span><span class="pipeline-details-open">Ocultar detalles</span>${icon('ChevronDown')}</summary>
           <dl>
             ${pipelineCardField('segment', 'Segmento', segment && (segment === row.Segmento ? label(String(segment)) : segment))}
             ${pipelineCardField('type', 'Tipo de empresa', row.Tipo)}
-            ${pipelineCardField('owner', 'Asesor', row.Agente || 'Sin asignar')}
           </dl>
         </details>
         <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
