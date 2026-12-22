@@ -1,5 +1,5 @@
 import { accountDocument } from './accounts';
-import { escapeHtml as e, icon, labeledCheckbox, page, passwordInput, records, signinPage } from './portal.views';
+import { escapeHtml as e, icon, labeledCheckbox, money, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
 import { canCreateCommercialAccount, canEditCommercialRecord, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
@@ -209,14 +209,17 @@ export function commercialGoalForm(
       ${error ? `<p class="account-create-error" role="alert">${e(error.message)}</p>` : ''}
     </form>`;
   };
-  const removedExecutive = attempt && attempt.id !== 0 && !goals.executives.some((row) => Number(row.id) === attempt.id);
+  const removedExecutive = attempt && !goals.executives.some((row) => Number(row.id) === attempt.id);
   return `<div class="commercial-goals">
     <div class="commercial-goals-heading"><h1>Metas comerciales</h1>
       <p>Define las metas vigentes en pesos colombianos. Deja el valor vacío para quitar una meta.</p></div>
     ${removedExecutive ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : ''}
     <section class="card commercial-goal-card" aria-labelledby="team-goal-title">
       <h2 id="team-goal-title"><span>${icon('Goal')}</span>Meta general</h2>
-      ${goal(0, 'Equipo comercial', goals.team)}
+      <div class="commercial-goal-total">
+        <p>Suma de las metas individuales</p>
+        <strong>${goals.team === null ? 'Sin definir' : money(goals.team)}</strong>
+      </div>
     </section>
     <section class="card commercial-goal-card" aria-labelledby="individual-goal-title">
       <h2 id="individual-goal-title"><span>${icon('Users')}</span>Metas por ejecutivo corporativo</h2>

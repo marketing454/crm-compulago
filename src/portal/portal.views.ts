@@ -33,7 +33,8 @@ export function escapeHtml(value: unknown) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => entities[c]);
 }
 const e = escapeHtml;
-const money = (n: number) => '$' + Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 });
+const cop = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
+export const money = (amount: number | `${number}`) => '$' + cop.format(amount);
 export function icon(name: string) {
   const paths = icons[name as keyof typeof icons];
   return `<svg class="icon" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">${paths
@@ -696,7 +697,9 @@ export function commercialDashboard(
   const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
     opportunities.some((row) => !ownerKey(row[opportunityOwner]));
   const teamOverview = teamAccess && !filters.ejecutivo;
-  const target = Number((teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? 0);
+  const targetAmount = (teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? null;
+  const target = Number(targetAmount ?? 0);
+  const targetText = targetAmount === null ? null : money(targetAmount);
   const targetLabel = teamOverview ? 'Meta del equipo' : teamAccess ? 'Meta del ejecutivo' : 'Mi meta';
   const coverage = target ? forecastValue / target : 0;
   const attainment = percent(wonValue, target);
@@ -724,7 +727,7 @@ export function commercialDashboard(
         </div>
       </div>
       <dl class="co-forecast-stats">
-        <div><dt>${targetLabel}</dt><dd>${target ? fitValue(money(target)) : 'Sin definir'}</dd></div>
+        <div><dt>${targetLabel}</dt><dd>${targetText ? fitValue(targetText) : 'Sin definir'}</dd></div>
         <div><dt>Cobertura</dt><dd>${target ? fitValue(ratio(coverage)) : '—'}</dd><small>Objetivo: ${ratio(3)}</small></div>
         <div><dt>Prob. de cierre</dt><dd>${target ? fitValue(closingProbability + ' %') : '—'}</dd><small>Base: ${closingBase} %</small></div>
         <div><dt>Monto perdido</dt><dd>${fitValue(money(lostValue))}</dd><small>${countLabel(lost.length, 'oportunidad', 'oportunidades')}</small></div>
@@ -802,7 +805,7 @@ export function commercialDashboard(
     <div class="co-table-wrap" tabindex="0" role="region" aria-labelledby="executive-title"><table class="co-table co-team-table">
       <thead><tr>${['Ejecutivo', 'Cuentas', 'Impactadas', '% impacto', '% a forecast', 'Forecast', 'Forecast activo', 'Meta', 'Cobertura', 'Ganado'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${executiveRows || '<tr><td colspan="10" class="co-priority-empty">No hay ejecutivos para mostrar.</td></tr>'}</tbody>
-      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${target ? money(target) : '—'}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
+      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${targetText ?? '—'}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
     </table></div>
   </article>`;
   const ranked = team.filter((row) => row.id && row.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);

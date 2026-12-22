@@ -435,7 +435,7 @@ class PortalController {
   ) {
     const user = await this.currentUser(request);
     if (!user || !form || !checkToken(request, form.csrf)) return reply.code(403).send();
-    const id = form.id === '0' ? 0 : typeof form.id === 'string' ? positiveInt(form.id) : undefined;
+    const id = typeof form.id === 'string' ? positiveInt(form.id) : undefined;
     if (id == null || typeof form.monto !== 'string') return reply.code(400).send();
     try {
       await this.store.saveCommercialGoal(user, id, form.monto, request.ip);

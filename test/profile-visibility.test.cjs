@@ -80,8 +80,10 @@ test('Metas comerciales solo se muestra a quienes administran el equipo y acepta
     assert.equal(canVisitModulePath(user, '/metas-comerciales'), false);
     assert.equal(visibleModuleGroups(user).some(({ key }) => key === 'metas'), false);
   }
-  const html = commercialGoalForm('test', { team: '100000000.00', executives: [{ id: 5, nombre: 'Ana', monto: '40000000.50' }] });
-  assert.match(html, /id="meta-0"[\s\S]*?100\.000\.000,00/);
+  const html = commercialGoalForm('test', { team: '530000000.50', executives: [{ id: 5, nombre: 'Ana', monto: '40000000.50' }] });
+  const general = html.match(/aria-labelledby="team-goal-title"([\s\S]*?)<\/section>/)[1];
+  assert.match(general, /\$530\.000\.000,5/);
+  assert.doesNotMatch(general, /<form|<input|<button/);
   assert.match(html, /id="meta-5"[\s\S]*?40\.000\.000,50/);
   const store = Object.create(PortalStore.prototype);
   const writes = [];
@@ -90,10 +92,11 @@ test('Metas comerciales solo se muestra a quienes administran el equipo y acepta
     return sql.startsWith('SELECT') ? [params[0] === 5 ? [{ id: 5 }] : []] : [{}];
   } });
   assert.throws(() => store.saveCommercialGoal(executive([]), 0, '500', '127.0.0.1'), /no puede administrar/);
-  assert.throws(() => store.saveCommercialGoal(admin, 0, '0', '127.0.0.1'), /mayor que cero/);
+  assert.throws(() => store.saveCommercialGoal(admin, 0, '500', '127.0.0.1'), /calcula automáticamente/);
+  assert.throws(() => store.saveCommercialGoal(admin, 5, '0', '127.0.0.1'), /mayor que cero/);
   await assert.rejects(store.saveCommercialGoal(admin, 6, '500', '127.0.0.1'), /ya no pertenece/);
   await store.saveCommercialGoal(admin, 5, '40.000.000,50', '127.0.0.1');
   assert.deepEqual(writes.find(({ sql }) => sql.startsWith('INSERT INTO crm_metas_comerciales')).params, [5, '40000000.50']);
-  await store.saveCommercialGoal(admin, 0, '', '127.0.0.1');
-  assert.deepEqual(writes.find(({ sql }) => sql.startsWith('DELETE FROM crm_metas_comerciales')).params, [0]);
+  await store.saveCommercialGoal(admin, 5, '', '127.0.0.1');
+  assert.deepEqual(writes.find(({ sql }) => sql.startsWith('DELETE FROM crm_metas_comerciales')).params, [5]);
 });

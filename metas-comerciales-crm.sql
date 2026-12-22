@@ -1,4 +1,4 @@
--- El destinatario 0 identifica la meta general del equipo.
+-- La meta del equipo se calcula a partir de las metas individuales.
 CREATE TABLE IF NOT EXISTS crm_metas_comerciales (
   destinatario_id INT UNSIGNED NOT NULL PRIMARY KEY,
   monto DECIMAL(15,2) NOT NULL

@@ -5525,6 +5525,21 @@ tr.row-item {
   background: #e4f3ee;
 }
 .commercial-goal-card h2 .icon { width: 18px; height: 18px; }
+.commercial-goal-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 16px clamp(16px, 2.4vw, 28px);
+  border-top: 1px solid #d8e5df;
+}
+.commercial-goal-total p { margin: 0; color: #526c67; }
+.commercial-goal-total strong {
+  font-size: clamp(19px, 2vw, 27px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .commercial-goal-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(160px, 280px) max-content;

@@ -154,7 +154,8 @@ test('el tablero usa la meta general y la meta individual según el alcance', ()
   const admin = { rol: 'ADMIN', id: 1 };
   const executive = { rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', id: 3, nombre: 'Laura', meta: '40000000.00' };
   const inputs = {
-    filters: {}, accounts: [], executives: [executive], teamGoal: '100000000.00',
+    filters: {}, accounts: [],
+    executives: [executive, { ...executive, id: 4, nombre: 'Carlos', meta: '60000000.00' }], teamGoal: '100000000.00',
     opportunities: [{ id: 1, asesor_id: 3, creada_por: 3, estado: 'F', valor_estimado: 20000000 }],
   };
   const team = commercialDashboard(admin, inputs);
@@ -162,12 +163,12 @@ test('el tablero usa la meta general y la meta individual según el alcance', ()
   assert.match(team, /aria-valuetext="20 % de la meta"/);
   assert.match(team, /<td>\$40\.000\.000<\/td>/);
   for (const [user, filters, label] of [[admin, { ejecutivo: 3 }, 'Meta del ejecutivo'], [executive, {}, 'Mi meta']]) {
-    const individual = commercialDashboard(user, { ...inputs, filters });
+    const individual = commercialDashboard(user, { ...inputs, filters, executives: user === executive ? [executive] : inputs.executives });
     assert.ok(individual.includes(label));
     assert.match(individual, /aria-valuetext="50 % de la meta"/);
     assert.doesNotMatch(individual, /\$100\.000\.000/);
   }
-  const empty = commercialDashboard(admin, { ...inputs, teamGoal: null });
+  const empty = commercialDashboard(admin, { ...inputs, executives: [], teamGoal: null });
   assert.match(empty, /<dt>Meta del equipo<\/dt><dd>Sin definir<\/dd>/);
   assert.doesNotMatch(empty, /130\.000\.000|aria-valuetext="0 % de la meta"/);
 });
