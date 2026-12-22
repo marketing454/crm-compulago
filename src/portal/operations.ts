@@ -3,7 +3,7 @@ import { hash } from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import type { User } from './portal.store';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
-import { editableOpportunitySolution, isOpportunityWorkflowStage, opportunitySolutions, opportunityToday, parseOpportunityAmount, savedOpportunitySolutions } from './opportunities';
+import { editableOpportunitySolution, isOpportunityWorkflowStage, opportunitySolutions, opportunityToday, parseOpportunityAmount, savedOpportunitySolutions, validOpportunityDate } from './opportunities';
 import {
   accountStatuses,
   allCompulagoStores,
@@ -22,11 +22,6 @@ function ensure(valid: unknown, message = 'Revisa los campos del formulario.'): 
   if (!valid) throw new OperationError(message);
 }
 export const tiers = ['PLATA', 'ORO', 'DIAMANTE'];
-function validDate(value: string) {
-  return /^[1-9]\d{3}-\d\d-\d\d$/.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString().slice(0, 10) === value;
-}
 function proposed(value: string) {
   try {
     const json = JSON.parse(value);
@@ -141,7 +136,7 @@ export async function operate(
       ensure(selectedLines.length > 0, 'Selecciona al menos una línea de solución.');
       const description = field('descripcion', 8000);
       const closeDate = field('fecha_cierre', 10);
-      ensure(validDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
+      ensure(validOpportunityDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
       ensure(closeDate >= opportunityToday(), 'La fecha estimada de cierre debe ser hoy o posterior.');
       const storeName = field('tienda', 120);
       const advisorName = field('asesor_nombre', 150);
@@ -187,12 +182,12 @@ export async function operate(
       const today = opportunityToday();
       const previousClosing = String(existing?.fecha_cierre ?? '');
       const closeDate = field('fecha_cierre', 10, true) || (previousClosing < today ? previousClosing : '');
-      ensure(validDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
+      ensure(validOpportunityDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
       ensure(closeDate >= today || closeDate === previousClosing, 'La fecha estimada de cierre debe ser hoy o posterior.');
       const estimatedValue = parseOpportunityAmount(field('valor_estimado', 20, true));
       ensure(estimatedValue !== undefined, 'Ingresa un valor en pesos con hasta dos decimales. Ej. 15.000.000,50.');
       const invoiceDate = field('fecha_facturacion', 10, true);
-      ensure(!invoiceDate || validDate(invoiceDate), 'Ingresa una fecha de facturación válida.');
+      ensure(!invoiceDate || validOpportunityDate(invoiceDate), 'Ingresa una fecha de facturación válida.');
       const company = account.nombre_empresa || account.nombre;
       const values = [
         accountId,

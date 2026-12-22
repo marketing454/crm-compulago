@@ -10,7 +10,7 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
-import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount } from './opportunities';
+import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount, validOpportunityDate } from './opportunities';
 import { crmEnv } from '../runtime-config';
 import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
@@ -612,23 +612,60 @@ export class PortalStore implements OnApplicationShutdown {
     return [...new Map([...level, ...individual].map((benefit) => [benefit.id, benefit])).values()];
   }
 
-  moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string) {
+  moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string, form: Record<string, unknown> = {}) {
     return this.transaction(async (db) => {
       const team = canViewCommercialTeam(user);
       const [[record]] = await db.execute<RowDataPacket[]>(
-        'SELECT estado FROM oportunidades WHERE id=?' +
+        "SELECT estado,orden_compra,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades WHERE id=?" +
           (team ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') + ' FOR UPDATE',
         team ? [id] : [id, user.id],
       );
       if (!record) return 'missing';
+      if (record.estado !== origin && record.estado !== stage) return 'conflict';
+
+      let billing: { orden_compra: string; fecha_facturacion: string; numero_factura: string } | undefined;
+      if (origin === 'PF' && stage === 'F') {
+        const fields = ['orden_compra', 'fecha_facturacion', 'numero_factura'] as const;
+        const saved = {
+          orden_compra: String(record.orden_compra ?? ''),
+          fecha_facturacion: String(record.fecha_facturacion ?? ''),
+          numero_factura: String(record.numero_factura ?? ''),
+        };
+        if (!fields.some((key) => Object.hasOwn(form, key))) {
+          return record.estado === origin ? { kind: 'billing-required', billing: saved } as const : 'conflict';
+        }
+        const field = (key: typeof fields[number]) => typeof form[key] === 'string' ? form[key].trim() : '';
+        const submitted = {
+          orden_compra: field('orden_compra'),
+          fecha_facturacion: field('fecha_facturacion'),
+          numero_factura: field('numero_factura'),
+        };
+        if (!submitted.orden_compra || submitted.orden_compra.length > 80) {
+          throw new OperationError('Ingresa el número de orden de compra con hasta 80 caracteres.');
+        }
+        if (!validOpportunityDate(submitted.fecha_facturacion)) {
+          throw new OperationError('Ingresa una fecha de facturación válida.');
+        }
+        if (!submitted.numero_factura || submitted.numero_factura.length > 80) {
+          throw new OperationError('Ingresa el número de factura con hasta 80 caracteres.');
+        }
+        if (record.estado === stage) {
+          return fields.every((key) => submitted[key] === saved[key]) ? { kind: 'billed', billing: saved } as const : 'conflict';
+        }
+        billing = submitted;
+      }
       if (record.estado === stage) return 'saved';
-      if (record.estado !== origin) return 'conflict';
-      await db.execute('UPDATE oportunidades SET estado=? WHERE id=?', [stage, id]);
+      if (billing) {
+        await db.execute('UPDATE oportunidades SET estado=?,orden_compra=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
+          [stage, billing.orden_compra, billing.fecha_facturacion, billing.numero_factura, id]);
+      } else {
+        await db.execute('UPDATE oportunidades SET estado=? WHERE id=?', [stage, id]);
+      }
       await db.execute(
         'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
         [user.id, 'OPORTUNIDADES_ESTADO', `Oportunidad #${id} · ${record.estado} → ${stage}`, ip],
       );
-      return 'saved';
+      return billing ? { kind: 'billed', billing } as const : 'saved';
     });
   }
 

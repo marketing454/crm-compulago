@@ -332,67 +332,78 @@ if (editableBoard) {
   const workspaceHeader = editableBoard.closest('.workspace').querySelector('header');
   const feedback = document.querySelector('[data-pipeline-feedback]');
   const stages = [...editableBoard.querySelectorAll('[data-account-stage]')];
-  const openingDialog = document.querySelector('#account-opening');
-  const openingForm = openingDialog?.querySelector('form');
-  const openingError = openingForm?.querySelector('[data-opening-error]');
-  const openingSave = openingForm?.querySelector('[data-opening-save]');
-  const openingCancel = [...(openingForm?.querySelectorAll('[data-opening-cancel]') ?? [])];
+  const moveDialog = document.querySelector(forecast ? '#opportunity-billing-dialog' : '#account-opening');
+  const detailsForm = moveDialog?.querySelector('form');
+  const detailsError = detailsForm?.querySelector('[data-move-error]');
+  const detailsSave = detailsForm?.querySelector('[data-move-save]');
+  const detailsCancel = [...(detailsForm?.querySelectorAll('[data-move-cancel]') ?? [])];
+  const detailsFields = forecast ? ['orden_compra', 'fecha_facturacion', 'numero_factura']
+    : ['contacto_nombre', 'contacto_telefono', 'contacto_correo', 'contacto_cargo'];
+  const requiredCode = forecast ? 'FACTURACION_REQUERIDA' : 'APERTURA_CONTACTO_REQUERIDO';
   let drag;
-  let openingMove;
-  let savingContact = false;
+  let pendingMove;
+  let savingDetails = false;
 
   function announce(message, error = false) {
     feedback.textContent = message;
     feedback.classList.toggle('is-error', error);
   }
 
-  function syncOpeningForm() {
-    openingSave.disabled = savingContact || !openingForm.checkValidity();
-    for (const button of openingCancel) button.disabled = savingContact;
+  function needsMoveDetails(source, destination) {
+    return forecast ? source === 'PF' && destination === 'F' : source === 'NUEVO' && destination === 'APERTURA';
   }
 
-  function openContactDialog(card, target, contact, trigger) {
-    if (openingDialog.open) return;
-    openingMove = { card, target, trigger };
-    openingForm.reset();
-    for (const key of ['nombre', 'telefono', 'correo', 'cargo']) {
-      openingForm.elements.namedItem('contacto_' + key).value = contact?.[key] ?? '';
+  function syncDetailsForm() {
+    detailsSave.disabled = savingDetails || !detailsForm.matches(':valid');
+    for (const button of detailsCancel) button.disabled = savingDetails;
+  }
+
+  function openMoveDialog(card, target, fields, trigger) {
+    if (moveDialog.open) return;
+    pendingMove = { card, target, trigger };
+    detailsForm.reset();
+    for (const field of detailsFields) {
+      const control = detailsForm.elements.namedItem(field);
+      control.value = fields?.[forecast ? field : field.slice('contacto_'.length)] ?? '';
+      control.dispatchEvent(new Event('change'));
     }
-    openingForm.elements.namedItem('contacto_cargo').dispatchEvent(new Event('px-select:sync'));
-    openingDialog.querySelector('[data-opening-account]').textContent = card.querySelector('.pipeline-card-title a').textContent;
-    const nit = openingDialog.querySelector('[data-opening-nit]');
+    moveDialog.querySelector('[data-move-title]').textContent = card.querySelector('.pipeline-card-title > :is(a:not(.pipeline-action), strong)').textContent;
+    const nit = moveDialog.querySelector('[data-move-nit]');
     nit.textContent = card.dataset.boardNit;
     nit.hidden = !card.dataset.boardNit;
-    openingError.hidden = true;
-    openingDialog.showModal();
-    syncOpeningForm();
+    detailsError.hidden = true;
+    moveDialog.showModal();
+    syncDetailsForm();
   }
 
-  openingForm?.addEventListener('input', syncOpeningForm);
-  openingForm?.addEventListener('change', syncOpeningForm);
-  for (const button of openingCancel) button.addEventListener('click', () => openingDialog.close());
-  openingDialog?.addEventListener('cancel', (event) => {
-    if (savingContact) event.preventDefault();
+  detailsForm?.addEventListener('input', syncDetailsForm);
+  detailsForm?.addEventListener('change', syncDetailsForm);
+  for (const button of detailsCancel) button.addEventListener('click', () => moveDialog.close());
+  moveDialog?.addEventListener('cancel', (event) => {
+    if (savingDetails) event.preventDefault();
   });
-  openingDialog?.addEventListener('close', () => {
-    if (openingMove) (openingMove.card.hidden ? editableBoard : openingMove.trigger).focus();
-    openingMove = undefined;
+  moveDialog?.addEventListener('close', () => {
+    if (pendingMove) (pendingMove.card.hidden ? editableBoard : pendingMove.trigger).focus();
+    pendingMove = undefined;
   });
-  openingForm?.addEventListener('submit', async (event) => {
+  detailsForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!openingMove || savingContact) return;
-    savingContact = true;
-    openingError.hidden = true;
-    syncOpeningForm();
+    if (!pendingMove || savingDetails) return;
+    const data = new FormData(detailsForm);
+    savingDetails = true;
+    detailsError.hidden = true;
+    detailsForm.inert = true;
+    syncDetailsForm();
     try {
-      if (await moveCard(openingMove.card, openingMove.target, new FormData(openingForm))) openingDialog.close();
+      if (await moveCard(pendingMove.card, pendingMove.target, data)) moveDialog.close();
     } finally {
-      savingContact = false;
-      syncOpeningForm();
+      savingDetails = false;
+      detailsForm.inert = false;
+      syncDetailsForm();
     }
   });
 
-  async function moveCard(card, target, contactData) {
+  async function moveCard(card, target, detailsData) {
     const source = card.closest('[data-account-stage]');
     const form = card.querySelector('[data-account-move]');
     if (!form || source === target || card.getAttribute('aria-busy') === 'true') return;
@@ -402,9 +413,9 @@ if (editableBoard) {
     const next = card.nextElementSibling;
     const data = new URLSearchParams(new FormData(form));
     const status = target.dataset.accountStage;
-    const requiresCheck = !forecast && source.dataset.accountStage === 'NUEVO' && status === 'APERTURA';
+    const requiresCheck = needsMoveDetails(source.dataset.accountStage, status);
     data.set('estado', status);
-    if (contactData) for (const [key, value] of contactData) data.set(key, value);
+    if (detailsData) for (const [key, value] of detailsData) data.set(key, value);
     controls.open = false;
     card.setAttribute('aria-busy', 'true');
     const trigger = controls.querySelector('summary');
@@ -423,8 +434,8 @@ if (editableBoard) {
         body: data,
       });
       const result = await response.json();
-      if (requiresCheck && result.code === 'APERTURA_CONTACTO_REQUERIDO' && !contactData) {
-        openContactDialog(card, target, result.contact, trigger);
+      if (requiresCheck && result.code === requiredCode && !detailsData) {
+        openMoveDialog(card, target, forecast ? result.billing : result.contact, trigger);
         return false;
       }
       if (!response.ok) {
@@ -432,6 +443,18 @@ if (editableBoard) {
         throw new Error(failure);
       }
       if (requiresCheck) placeCard();
+      if (result.billing) {
+        const billingValues = {
+          order: result.billing.orden_compra,
+          invoice: result.billing.numero_factura,
+          'invoice-date': result.billing.fecha_facturacion.split('-').reverse().join('/'),
+        };
+        for (const [key, value] of Object.entries(billingValues)) {
+          const field = card.querySelector('[data-card-field="' + key + '"]');
+          field.textContent = field.title = value;
+          field.parentElement.hidden = false;
+        }
+      }
       form.elements.origen.value = status;
       form.elements.estado.value = '';
       form.elements.estado.dispatchEvent(new Event('px-select:sync'));
@@ -444,9 +467,9 @@ if (editableBoard) {
         refreshPipeline();
       }
       if (restoreFocus) trigger.focus();
-      if (contactData) {
-        openingError.textContent = failure;
-        openingError.hidden = false;
+      if (detailsData) {
+        detailsError.textContent = failure;
+        detailsError.hidden = false;
       } else {
         announce(failure, true);
       }
@@ -549,7 +572,7 @@ if (editableBoard) {
     document.body.classList.remove('pipeline-dragging');
     if (drop && target) {
       const move = moveCard(card, target);
-      if (source.dataset.accountStage === 'NUEVO' && target.dataset.accountStage === 'APERTURA') await move;
+      if (needsMoveDetails(source.dataset.accountStage, target.dataset.accountStage)) await move;
     }
 
     const clearPreview = () => {

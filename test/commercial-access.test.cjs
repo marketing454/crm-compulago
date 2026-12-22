@@ -77,6 +77,41 @@ test('los movimientos conservan el alcance por autor y validan Apertura en el se
   }
 });
 
+test('Por facturar exige datos antes de pasar a Facturado y guarda el movimiento una sola vez', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const initial = { estado: 'PF', orden_compra: 'OC-40', fecha_facturacion: null, numero_factura: null };
+  const writes = [];
+  const user = profile('EJECUTIVO_CORP');
+  let current = { ...initial };
+  store.transaction = async (work) => work({ execute: async (sql, params) => {
+    if (sql.startsWith('SELECT estado')) {
+      assert.deepEqual(params, [30, user.id]);
+      return [[current]];
+    }
+    writes.push({ sql, params });
+    if (sql.startsWith('UPDATE oportunidades')) {
+      const [estado, orden_compra, fecha_facturacion, numero_factura] = params;
+      current = { estado, orden_compra, fecha_facturacion, numero_factura };
+    }
+    return [{}];
+  } });
+  const move = (form) => store.moveOpportunity(user, 30, 'PF', 'F', '127.0.0.1', form);
+  assert.deepEqual(await move(), {
+    kind: 'billing-required', billing: { orden_compra: 'OC-40', fecha_facturacion: '', numero_factura: '' },
+  });
+  await assert.rejects(move({ orden_compra: 'OC-40', fecha_facturacion: '2027-02-29', numero_factura: 'FV-13' }), /fecha de facturación válida/);
+  await assert.rejects(move({ orden_compra: 'OC-40', fecha_facturacion: '2028-02-29', numero_factura: ' ' }), /número de factura/);
+  assert.deepEqual(current, initial);
+  assert.equal(writes.length, 0);
+
+  const billing = { orden_compra: 'OC-40', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' };
+  assert.deepEqual(await move({ ...billing, numero_factura: ' FV-13 ' }), { kind: 'billed', billing });
+  assert.deepEqual(writes[0].params, ['F', 'OC-40', '2028-02-29', 'FV-13', 30]);
+  assert.deepEqual(await move(billing), { kind: 'billed', billing });
+  assert.equal(await move({ ...billing, numero_factura: 'FV-14' }), 'conflict');
+  assert.equal(writes.length, 2);
+});
+
 test('los perfiles corporativos pueden crear desde los formularios y el embudo', async () => {
   for (const role of [...leaders, ...executives]) {
     const user = profile(role);

@@ -2308,7 +2308,7 @@ button.pipeline-action {
   background: #fdf3f2;
   color: #8b3029;
 }
-#account-opening {
+.pipeline-transition-dialog {
   width: min(580px, calc(100vw - 28px));
   max-width: none;
   max-height: calc(100dvh - 36px);
@@ -2320,10 +2320,10 @@ button.pipeline-action {
   box-shadow: 0 26px 68px #0b292957;
   overflow: hidden;
 }
-#account-opening::backdrop {
+.pipeline-transition-dialog::backdrop {
   background: #102524a6;
 }
-#account-opening form {
+.pipeline-transition-dialog form {
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 38px);
@@ -2428,7 +2428,7 @@ button.pipeline-action {
 .account-opening-actions button {
   min-height: 42px;
 }
-#account-opening button:disabled {
+.pipeline-transition-dialog button:disabled {
   opacity: 0.45;
   cursor: default;
 }

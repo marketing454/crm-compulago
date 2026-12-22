@@ -318,8 +318,8 @@ function pipelineMove(id: number, origin: unknown, token: string, action: string
   </details>`;
 }
 
-function pipelineCardField(key: string, label: string, value: unknown) {
-  return `<div><dt>${label}</dt><dd data-card-field="${key}" title="${e(value || '—')}">${e(value || '—')}</dd></div>`;
+function pipelineCardField(key: string, label: string, value: unknown, hidden = false) {
+  return `<div${hidden ? ' hidden' : ''}><dt>${label}</dt><dd data-card-field="${key}" title="${e(value || '—')}">${e(value || '—')}</dd></div>`;
 }
 
 function pipelineQuickLink(href: string, label: string, symbol: string) {
@@ -502,9 +502,9 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${row.fuente_cuenta ? pipelineCardField('source', 'Fuente de la cuenta', row.fuente_cuenta) : row.tienda ? pipelineCardField('store', 'Tienda', row.tienda) : ''}
           ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre))}
           ${pipelineCardField('probability', 'Probabilidad', probability ? probability.label + ' · ' + probability.days + (probability.days === 1 ? ' día' : ' días') : '')}
-          ${row.orden_compra ? pipelineCardField('order', 'Orden de compra', row.orden_compra) : ''}
-          ${row.numero_factura ? pipelineCardField('invoice', 'Factura', row.numero_factura) : ''}
-          ${row.fecha_facturacion ? pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion)) : ''}
+          ${pipelineCardField('order', 'Orden de compra', row.orden_compra, !row.orden_compra)}
+          ${pipelineCardField('invoice', 'Factura', row.numero_factura, !row.numero_factura)}
+          ${pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion), !row.fecha_facturacion)}
           ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
           <div class="pipeline-card-amount"><dt>Valor</dt><dd>${money(amount)}</dd></div>
         </dl>
@@ -534,23 +534,49 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <button type="submit" class="pipeline-tool">Aplicar</button>
       </form>
       ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
-  });
+  }) + opportunityBillingDialog();
 }
 
-function accountOpeningDialog() {
-  return `<dialog id="account-opening" aria-labelledby="account-opening-title" aria-describedby="account-opening-description">
+function opportunityBillingDialog() {
+  return `<dialog id="opportunity-billing-dialog" class="pipeline-transition-dialog" aria-labelledby="billing-dialog-title" aria-describedby="billing-dialog-description">
     <form>
       <div class="account-opening-head">
-        <h2 id="account-opening-title">Campos adicionales para la fase Apertura</h2>
-        <button type="button" class="icon-btn" data-opening-cancel aria-label="Cerrar">${icon('X')}</button>
+        <h2 id="billing-dialog-title">Facturar oportunidad</h2>
+        <button type="button" class="icon-btn" data-move-cancel aria-label="Cerrar">${icon('X')}</button>
       </div>
       <div class="account-opening-body">
         <div class="account-opening-preview">
-          <div class="account-opening-account">${icon('Building2')}<strong data-opening-account></strong></div>
-          <div class="account-opening-preview-meta"><span>Nuevo</span>${icon('ArrowRight')}<span>Apertura</span><b data-opening-nit hidden></b></div>
+          <div class="account-opening-account">${icon('ReceiptText')}<strong data-move-title></strong></div>
+          <div class="account-opening-preview-meta"><span>Por facturar</span>${icon('ArrowRight')}<span>Facturado</span><b data-move-nit hidden></b></div>
+        </div>
+        <p id="billing-dialog-description">Completa los datos de facturación para guardar el cambio de etapa.</p>
+        <p class="account-opening-error" data-move-error role="alert" hidden></p>
+        <label>Número de orden de compra<input name="orden_compra" required maxlength="80" autofocus></label>
+        <label>Fecha de facturación<input name="fecha_facturacion" type="date" required></label>
+        <label>Número de factura<input name="numero_factura" required maxlength="80"></label>
+      </div>
+      <div class="account-opening-actions">
+        <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
+        <button type="submit" data-move-save disabled>Guardar y mover</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+function accountOpeningDialog() {
+  return `<dialog id="account-opening" class="pipeline-transition-dialog" aria-labelledby="account-opening-title" aria-describedby="account-opening-description">
+    <form>
+      <div class="account-opening-head">
+        <h2 id="account-opening-title">Campos adicionales para la fase Apertura</h2>
+        <button type="button" class="icon-btn" data-move-cancel aria-label="Cerrar">${icon('X')}</button>
+      </div>
+      <div class="account-opening-body">
+        <div class="account-opening-preview">
+          <div class="account-opening-account">${icon('Building2')}<strong data-move-title></strong></div>
+          <div class="account-opening-preview-meta"><span>Nuevo</span>${icon('ArrowRight')}<span>Apertura</span><b data-move-nit hidden></b></div>
         </div>
         <p id="account-opening-description">Registra los datos del contacto para mover esta cuenta a Apertura.</p>
-        <p class="account-opening-error" data-opening-error role="alert" hidden></p>
+        <p class="account-opening-error" data-move-error role="alert" hidden></p>
         <label><span>Nombre del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
           <input name="contacto_nombre" required maxlength="150" autocomplete="section-empresa name" placeholder="Nombre del contacto" autofocus></label>
         <label><span>Teléfono del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
@@ -561,8 +587,8 @@ function accountOpeningDialog() {
           <select name="contacto_cargo" required><option value="">Seleccionar cargo</option>${contactRoles.map((role) => `<option value="${e(role)}">${e(role[0] + role.slice(1).toLowerCase())}</option>`).join('')}</select></label>
       </div>
       <div class="account-opening-actions">
-        <button type="button" class="btn secondary" data-opening-cancel>Cancelar</button>
-        <button type="submit" data-opening-save disabled>Guardar</button>
+        <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
+        <button type="submit" data-move-save disabled>Guardar</button>
       </div>
     </form>
   </dialog>`;

@@ -84,6 +84,12 @@ export function opportunityToday(now = new Date()) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota' }).format(now);
 }
 
+export function validOpportunityDate(value: string) {
+  return /^[1-9]\d{3}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+}
+
 // Both dates are calendar dates in Colombia. UNIX_TIMESTAMP respects the DB session time zone.
 export const opportunityCreatedDay = "DATE(DATE_ADD('1970-01-01 00:00:00', INTERVAL (UNIX_TIMESTAMP(o.creado_en) - 18000) SECOND))";
 export const opportunityAge = `DATEDIFF(DATE(UTC_TIMESTAMP() - INTERVAL 5 HOUR), ${opportunityCreatedDay})`;

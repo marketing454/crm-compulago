@@ -647,13 +647,22 @@ class PortalController {
     if (!id || typeof origin !== 'string' || origin.length > 30 || typeof stage !== 'string' || !isOpportunityWorkflowStage(stage)) {
       return reply.code(400).send({ message: 'Revisa la oportunidad y la etapa de destino.' });
     }
-    const result = await this.store.moveOpportunity(user, id, origin, stage, request.ip);
+    let result;
+    try {
+      result = await this.store.moveOpportunity(user, id, origin, stage, request.ip, body);
+    } catch (error) {
+      if (error instanceof OperationError) return reply.code(422).send({ message: error.message });
+      throw error;
+    }
     if (result === 'missing') return reply.code(404).send({ message: 'La oportunidad ya no está disponible.' });
     if (result === 'conflict') return reply.code(409).send({ message: 'La etapa cambió. Recarga el embudo antes de mover esta oportunidad.' });
+    if (typeof result === 'object' && result.kind === 'billing-required') {
+      return reply.code(422).send({ code: 'FACTURACION_REQUERIDA', billing: result.billing });
+    }
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/oportunidades/forecast?toast=guardado', HttpStatus.SEE_OTHER);
     }
-    return reply.code(HttpStatus.OK).send({ status: stage });
+    return reply.code(HttpStatus.OK).send({ status: stage, ...(typeof result === 'object' ? { billing: result.billing } : {}) });
   }
 
   @Get('/dashboard')

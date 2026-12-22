@@ -107,6 +107,10 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   assert.match(html, /<dt>Fuente de la cuenta<\/dt><dd[^>]*>Referido/);
   assert.match(html, /data-account-stage="F"[\s\S]*?Venta histórica/);
   assert.match(html, /data-account-stage="PERDIDA"[\s\S]*?Oportunidad perdida/);
+  const billing = html.match(/<dialog id="opportunity-billing-dialog"[\s\S]*?<\/dialog>/)[0];
+  assert.match(billing, /name="orden_compra" required maxlength="80"/);
+  assert.match(billing, /name="fecha_facturacion" type="date" required/);
+  assert.match(billing, /name="numero_factura" required maxlength="80"/);
   assert.match(html, /\/portal\/oportunidades\?desde=2026-01-01&amp;categoria=SALUD&amp;etapa=PERDIDA/);
   assert.deepEqual(opportunityListScope(user, { etapa: 'PERDIDA' }), {
     where: 'WHERE o.asesor_id=? AND o.estado IN (?,?)', params: [3, 'PERDIDA', 'ABANDONADA'],
