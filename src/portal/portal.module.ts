@@ -583,8 +583,8 @@ class PortalController {
     @Res() reply: FastifyReply,
   ) {
     const user = await this.currentUser(request);
-    if (user?.rol !== 'ADMIN' || !checkToken(request, form?.csrf)) {
-      return reply.code(403).send({ message: 'Se requiere una sesión de administración para mover la cuenta.' });
+    if (!user || !canCreateCommercialAccount(user) || !checkToken(request, form?.csrf)) {
+      return reply.code(403).send({ message: 'No tienes permiso para mover esta cuenta.' });
     }
     const id = typeof form?.id === 'string' ? positiveInt(form.id) : undefined;
     const from = form?.origen;
@@ -595,7 +595,7 @@ class PortalController {
 
     let result;
     try {
-      result = await this.store.moveAccountStatus(id, from, status, user.id, request.ip, form ?? {});
+      result = await this.store.moveAccountStatus(user, id, from, status, request.ip, form ?? {});
     } catch (error) {
       if (!(error instanceof OperationError)) throw error;
       return reply.code(422).send({ message: error.message });
@@ -653,7 +653,7 @@ class PortalController {
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/oportunidades/forecast?toast=guardado', HttpStatus.SEE_OTHER);
     }
-    return reply.send({ status: stage });
+    return reply.code(HttpStatus.OK).send({ status: stage });
   }
 
   @Get('/dashboard')

@@ -135,14 +135,28 @@ if (sidebar) {
 }
 const pipelineScroll = document.querySelector('[data-account-pipeline]');
 if (pipelineScroll) {
+  const controls = pipelineScroll.closest('.account-pipeline-page').querySelector('.pipeline-scroll-controls');
+  const arrows = controls.querySelectorAll('[data-pipeline-scroll]');
   let pan;
 
   function updateScrollability() {
-    pipelineScroll.classList.toggle('is-scrollable', pipelineScroll.scrollWidth > pipelineScroll.clientWidth + 1);
+    const max = pipelineScroll.scrollWidth - pipelineScroll.clientWidth;
+    const scrollable = max > 1;
+    pipelineScroll.classList.toggle('is-scrollable', scrollable);
+    controls.hidden = !scrollable;
+    arrows[0].disabled = pipelineScroll.scrollLeft <= 1;
+    arrows[1].disabled = pipelineScroll.scrollLeft >= max - 1;
   }
   const resize = new ResizeObserver(updateScrollability);
   resize.observe(pipelineScroll);
   for (const stage of pipelineScroll.querySelectorAll('[data-account-stage]')) resize.observe(stage);
+  pipelineScroll.addEventListener('scroll', updateScrollability, { passive: true });
+  for (const button of arrows) button.addEventListener('click', () => {
+    const stage = pipelineScroll.querySelector('[data-account-stage]:not([hidden])');
+    const gap = parseFloat(getComputedStyle(pipelineScroll).columnGap) || 0;
+    const step = stage ? stage.getBoundingClientRect().width + gap : pipelineScroll.clientWidth;
+    pipelineScroll.scrollBy({ left: step * Number(button.dataset.pipelineScroll), behavior: reduced.matches ? 'auto' : 'smooth' });
+  });
   updateScrollability();
 
   pipelineScroll.addEventListener('wheel', (event) => {
@@ -206,7 +220,7 @@ function connectPipelineFilters(board) {
   const summary = page.querySelector('[data-pipeline-summary]');
   const filters = page.querySelector('.pipeline-filters');
   const list = page.querySelector('.pipeline-list-link');
-  const listBase = new URL(list.href);
+  const listBase = list ? new URL(list.href) : null;
   const stages = [...board.querySelectorAll('[data-account-stage]')];
   const popovers = [...page.querySelectorAll('[data-pipeline-popover]')];
   const currency = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
@@ -247,6 +261,7 @@ function connectPipelineFilters(board) {
     filters.classList.toggle('has-filters', Boolean(filters.hasAttribute('data-server-filtered') ||
       stageFilter.value || extraFilters.some((select) => select.value)));
 
+    if (!listBase) return;
     const listURL = new URL(listBase);
     if (forecast) {
       if (stageFilter.value) listURL.searchParams.set('etapa', stageFilter.value);
@@ -314,6 +329,7 @@ const refreshPipeline = pipelineScroll ? connectPipelineFilters(pipelineScroll) 
 const editableBoard = document.querySelector('[data-pipeline-editable]');
 if (editableBoard) {
   const forecast = editableBoard.hasAttribute('data-forecast-pipeline');
+  const workspaceHeader = editableBoard.closest('.workspace').querySelector('header');
   const feedback = document.querySelector('[data-pipeline-feedback]');
   const stages = [...editableBoard.querySelectorAll('[data-account-stage]')];
   const openingDialog = document.querySelector('#account-opening');
@@ -378,9 +394,8 @@ if (editableBoard) {
 
   async function moveCard(card, target, contactData) {
     const source = card.closest('[data-account-stage]');
-    if (source === target || card.getAttribute('aria-busy') === 'true') return;
-
     const form = card.querySelector('[data-account-move]');
+    if (!form || source === target || card.getAttribute('aria-busy') === 'true') return;
     const controls = form.closest('details');
     const restoreFocus = form.contains(document.activeElement);
     const sourceList = card.parentElement;
@@ -449,24 +464,33 @@ if (editableBoard) {
     if (target) void moveCard(form.closest('[data-account-card]'), target);
   });
 
-  function paintDrag() {
-    if (!drag?.preview) return;
-    const bounds = editableBoard.getBoundingClientRect();
-    const edge = 52;
-    if (drag.x >= bounds.left && drag.x <= bounds.right && drag.y >= bounds.top && drag.y <= bounds.bottom) {
-      if (drag.x < bounds.left + edge) editableBoard.scrollLeft -= (bounds.left + edge - drag.x) / 4;
-      if (drag.x > bounds.right - edge) editableBoard.scrollLeft += (drag.x - bounds.right + edge) / 4;
-    }
-    if (drag.y < edge) window.scrollBy(0, -(edge - drag.y) / 4);
-    if (drag.y > innerHeight - edge) window.scrollBy(0, (drag.y - innerHeight + edge) / 4);
-
+  function updateDropTarget() {
     const hit = document.elementFromPoint(drag.x, drag.y)?.closest('[data-account-stage]');
-    const target = hit?.dataset.accountStage && hit !== drag.source ? hit : undefined;
+    const target = hit?.dataset.accountStage && hit !== drag.source && editableBoard.contains(hit) ? hit : undefined;
     if (target !== drag.target) {
       drag.target?.classList.remove('is-drop-target');
       target?.classList.add('is-drop-target');
       drag.target = target;
     }
+  }
+
+  function paintDrag() {
+    if (!drag?.preview) return;
+    const bounds = editableBoard.getBoundingClientRect();
+    const left = Math.max(0, bounds.left);
+    const right = Math.min(innerWidth, bounds.right);
+    const edge = Math.min(72, (right - left) / 4);
+    if (drag.x >= left && drag.x <= right) {
+      if (drag.y >= bounds.top && drag.y <= bounds.bottom) {
+        if (drag.x < left + edge) editableBoard.scrollLeft -= (left + edge - drag.x) / 4;
+        if (drag.x > right - edge) editableBoard.scrollLeft += (drag.x - right + edge) / 4;
+      }
+      const header = workspaceHeader.getBoundingClientRect();
+      const top = header.bottom < innerHeight ? Math.max(0, header.bottom) : 0;
+      if (drag.y < top + 44) window.scrollBy(0, -Math.min(44, top + 44 - drag.y) / 4);
+      if (drag.y > innerHeight - 44) window.scrollBy(0, (drag.y - innerHeight + 44) / 4);
+    }
+    updateDropTarget();
     drag.angle += (drag.tilt - drag.angle) * 0.35;
     drag.tilt *= 0.85;
     const rotation = reduced.matches ? 0 : drag.angle;
@@ -479,13 +503,14 @@ if (editableBoard) {
     const card = event.target.closest('[data-account-card]');
     const grip = event.target.closest('[data-account-grip]');
     if (drag || !event.isPrimary || event.button !== 0 || !card || card.hasAttribute('aria-busy') || card.hasAttribute('data-pipeline-readonly')) return;
-    if (!grip && (event.pointerType !== 'mouse' || event.target.closest('a, button, summary, select, label'))) return;
+    if (!grip && (event.pointerType !== 'mouse' || event.target.closest('a,button,summary,select,label,input,textarea,[contenteditable]'))) return;
     drag = {
       card, source: card.closest('[data-account-stage]'), pointer: event.pointerId,
       startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
       tilt: 0, angle: 0,
     };
     card.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'mouse') event.preventDefault();
   });
 
   editableBoard.addEventListener('pointermove', (event) => {
@@ -550,8 +575,7 @@ if (editableBoard) {
     if (drag.preview) {
       drag.x = event.clientX;
       drag.y = event.clientY;
-      cancelAnimationFrame(drag.frame);
-      paintDrag();
+      updateDropTarget();
     }
     finishDrag(true);
   });

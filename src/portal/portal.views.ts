@@ -333,6 +333,7 @@ function pipelineBoard({
 }) {
   const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
   const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
+  const board = forecast ? 'pipeline-forecast' : 'pipeline-cuentas';
   return `<div class="account-pipeline-page">
     <div class="pipeline-heading">
       <div><h1>${title}</h1><p data-pipeline-summary aria-live="polite">${count} ${entity} en ${stages} etapas</p></div>
@@ -347,16 +348,21 @@ function pipelineBoard({
           </div>
         </details>
         ${list ? `<a class="pipeline-tool pipeline-list-link" href="${e(list)}">${icon('List')}Ver ${forecast ? 'oportunidades' : 'cuentas'}</a>` : ''}
+        <div class="pipeline-scroll-controls" role="group" aria-label="Desplazar el embudo" hidden>
+          <button type="button" class="pipeline-tool" data-pipeline-scroll="-1" aria-controls="${board}" aria-label="Etapas anteriores">${icon('ChevronLeft')}</button>
+          <button type="button" class="pipeline-tool" data-pipeline-scroll="1" aria-controls="${board}" aria-label="Etapas siguientes">${icon('ChevronRight')}</button>
+        </div>
       </div>
     </div>
     <p class="pipeline-feedback" data-pipeline-feedback role="status"></p>
-    <div class="account-pipeline" data-account-pipeline${editable ? ' data-pipeline-editable' : ''}${forecast ? ' data-forecast-pipeline' : ''}
+    <div id="${board}" class="account-pipeline" data-account-pipeline${editable ? ' data-pipeline-editable' : ''}${forecast ? ' data-forecast-pipeline' : ''}
       role="region" aria-label="${forecast ? 'Pipeline de oportunidades' : 'Pipeline de cuentas'}" tabindex="0">${columns}</div>
   </div>`;
 }
 
-export function accountPipeline(accounts: Record<string, unknown>[], canMove = false, token = '', user?: User) {
-  const canCreate = user ? canCreateCommercialAccount(user) : canMove;
+export function accountPipeline(accounts: Record<string, unknown>[], canEditAccount = false, token = '', user?: User) {
+  const canCreate = user ? canCreateCommercialAccount(user) : canEditAccount;
+  const canMove = canCreate;
   const canUseTeamAccounts = user && canViewCommercialTeam(user);
   const canListAccounts = !user || canVisitModulePath(user, '/portal/clientes');
   const canListOpportunities = !user || canVisitModulePath(user, '/portal/oportunidades');
@@ -391,16 +397,17 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const segment = segmentLabels[String(row.Segmento)] ?? row.Segmento;
       const manage = !user || canEditCommercialRecord(user, row._agente, row._autor);
-      const move = canMove ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
-        Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta', 'Cambiar etapa') : '';
-      return `<li class="pipeline-card" data-account-card
+      const movable = canMove && (canUseTeamAccounts || manage);
+      const move = movable ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
+        Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta') : '';
+      return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'}
         data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
         <div class="pipeline-card-title">
-          ${canMove ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar cuenta">${icon('GripVertical')}</span>` : ''}
+          ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar cuenta">${icon('GripVertical')}</span>` : ''}
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
           <a href="${path}" title="${e(name)}">${e(name)}</a>
-          ${canMove ? `<button type="button" class="pipeline-action" data-edit-account="${id}" aria-label="Editar cuenta" data-pipeline-tip="Editar cuenta" aria-haspopup="dialog" aria-controls="quick-account-edit">${icon('SquarePen')}</button>` : ''}
+          ${canEditAccount ? `<button type="button" class="pipeline-action" data-edit-account="${id}" aria-label="Editar cuenta" data-pipeline-tip="Editar cuenta" aria-haspopup="dialog" aria-controls="quick-account-edit">${icon('SquarePen')}</button>` : ''}
         </div>
         <dl>
           ${pipelineCardField('company', 'Empresa', row.Empresa || name)}
@@ -413,7 +420,6 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
             ${pipelineCardField('type', 'Tipo de empresa', row.Tipo)}
             ${pipelineCardField('owner', 'Asesor', row.Agente || 'Sin asignar')}
           </dl>
-          ${move ? `<div class="pipeline-card-stage-action">${move}</div>` : ''}
         </details>
         <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
           ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
@@ -421,6 +427,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
           ${manage && (!user || canVisitModulePath(user, '/tickets')) ? pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket') : ''}
           ${canListOpportunities && (manage || canUseTeamAccounts) ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
             data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>` : ''}
+          ${move}
         </div>
       </li>`;
     }).join('');
@@ -477,11 +484,12 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const probability = opportunityProbability(row.dias);
       const amount = Number(row.valor_estimado || 0);
       const editable = canEditCommercialRecord(user, row.asesor_id, row.creada_por);
+      const movable = canViewCommercialTeam(user) || editable;
       const canOpenEditor = editable && canList && canOpenAccounts;
-      return `<li class="pipeline-card" data-account-card${editable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
+      return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
-          ${editable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
+          ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
           ${canOpenEditor ? `<a href="${edit}" title="${e(name)}">${e(name)}</a>` : `<strong title="${e(name)}">${e(name)}</strong>`}
           ${canOpenEditor ? pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen') : ''}
@@ -501,7 +509,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         </dl>
         <div class="pipeline-card-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
           ${account && canOpenAccounts ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
-          ${editable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}
+          ${movable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}
         </div>
       </li>`;
     }).join('');

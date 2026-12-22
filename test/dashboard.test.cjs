@@ -113,7 +113,7 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   });
 });
 
-test('Jefe y Líder consultan la cartera del equipo y mueven sus propias oportunidades', () => {
+test('Jefe y Líder pueden mover oportunidades de todo el equipo desde el forecast', () => {
   const { forecastPipeline } = require('../dist/portal/portal.views');
   const { opportunityListScope } = require('../dist/portal/sections');
   for (const perfil_corporativo of ['JEFE', 'LIDER_CORPORATIVO']) {
@@ -127,8 +127,10 @@ test('Jefe y Líder consultan la cartera del equipo y mueven sus propias oportun
         { id: 2, asesor_id: 4, estado: 'ES', razon_social: 'Oportunidad del equipo' },
       ],
     }, 'token');
-    assert.match(html, /data-pipeline-readonly[\s\S]*Oportunidad del equipo/);
-    assert.equal([...html.matchAll(/name="origen"/g)].length, 1);
+    assert.doesNotMatch(html, /data-pipeline-readonly/);
+    assert.equal([...html.matchAll(/name="origen"/g)].length, 2);
+    assert.match(html, /href="\/portal\/oportunidades\?editar=1"/);
+    assert.doesNotMatch(html, /href="\/portal\/oportunidades\?editar=2"/);
   }
 });
 

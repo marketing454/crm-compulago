@@ -4,7 +4,7 @@ const { modulePage, pipelineAccountDialogs } = require('../dist/portal/forms');
 const { operate } = require('../dist/portal/operations');
 const { opportunityToday } = require('../dist/portal/opportunities');
 const { PortalStore } = require('../dist/portal/portal.store');
-const { accountPipeline, commercialDashboard } = require('../dist/portal/portal.views');
+const { accountPipeline, commercialDashboard, forecastPipeline } = require('../dist/portal/portal.views');
 const { sections } = require('../dist/portal/sections');
 const { ticketScope } = require('../dist/portal/ticket-actions');
 
@@ -19,6 +19,63 @@ const opportunityForm = {
   id: '0', action: 'guardar', cliente_id: '42', estado: 'ES', solucion_0: 'on',
   fecha_cierre: opportunityToday(), descripcion: 'Solución propuesta', valor_estimado: '1000',
 };
+
+test('los embudos ofrecen agarradera y acción Mover en las tarjetas autorizadas', () => {
+  const accounts = [
+    { _id: 30, _agente: 8, _autor: 7, Cuenta: 'Cuenta propia reasignada', 'Estado de cuenta': 'NUEVO' },
+    { _id: 31, _agente: 7, _autor: 8, Cuenta: 'Cuenta de otra persona', 'Estado de cuenta': 'NUEVO' },
+  ];
+  const opportunities = accounts.map((account) => ({
+    id: account._id, asesor_id: account._agente, creada_por: account._autor, razon_social: account.Cuenta, estado: 'ES',
+  }));
+  for (const role of [...leaders, ...executives]) {
+    const user = profile(role);
+    const charts = [
+      accountPipeline(accounts, false, 'tok', user),
+      forecastPipeline(user, { filters: {}, executives: [], opportunities }, 'tok'),
+    ];
+    for (const html of charts) {
+      const count = leaders.includes(role) ? 2 : 1;
+      assert.equal((html.match(/data-account-grip/g) ?? []).length, count);
+      assert.equal((html.match(/data-account-move/g) ?? []).length, count);
+      assert.equal((html.match(/data-pipeline-readonly/g) ?? []).length, 2 - count);
+      assert.match(html, /data-pipeline-scroll="1"/);
+    }
+    const account = charts[0];
+    assert.match(account, /id="account-opening"/);
+    assert.match(account, /<\/details>\s*<div class="pipeline-card-actions pipeline-account-actions"[\s\S]*?data-account-move/);
+    assert.doesNotMatch(account, /data-edit-account/);
+  }
+});
+
+test('los movimientos conservan el alcance por autor y validan Apertura en el servidor', async () => {
+  for (const role of [...leaders, ...executives]) {
+    const user = profile(role);
+    const team = leaders.includes(role);
+    const calls = [];
+    const store = Object.create(PortalStore.prototype);
+    store.transaction = async (work) => work({ execute: async (sql, params) => {
+      calls.push({ sql, params });
+      if (sql.includes('FROM cuenta_contactos')) return [[]];
+      if (sql.startsWith('SELECT tipo_cuenta')) return [team || params[0] === 30 ? [{ tipo_cuenta: 'NUEVO' }] : []];
+      if (sql.startsWith('SELECT estado')) return [team || params[0] === 30 ? [{ estado: 'ES' }] : []];
+      return [{}];
+    } });
+    const moveAccount = (id, form = {}) => store.moveAccountStatus(user, id, 'NUEVO', 'APERTURA', '127.0.0.1', form);
+    const moveOpportunity = (id) => store.moveOpportunity(user, id, 'ES', 'POC', '127.0.0.1');
+    assert.deepEqual(await moveAccount(30), { contact: { nombre: '', telefono: '', correo: '', cargo: '' } });
+    assert.equal(await moveAccount(30, { contacto_nombre: 'Ana', contacto_telefono: '3001234567', contacto_cargo: 'GERENCIA' }), 'saved');
+    assert.equal(await moveOpportunity(30), 'saved');
+    assert.equal(await moveOpportunity(31), team ? 'saved' : 'missing');
+    assert.equal(await moveAccount(31, { contacto_nombre: 'Ana', contacto_telefono: '3001234567', contacto_cargo: 'GERENCIA' }), team ? 'saved' : 'missing');
+    const account = calls.find(({ sql }) => sql.startsWith('SELECT tipo_cuenta'));
+    const opportunity = calls.find(({ sql }) => sql.startsWith('SELECT estado'));
+    assert.deepEqual(account.params, team ? [30] : [30, user.id]);
+    assert.deepEqual(opportunity.params, team ? [30] : [30, user.id]);
+    assert.equal(account.sql.includes('AND cuenta_creada_por=?'), !team);
+    assert.equal(opportunity.sql.includes('AND creada_por=?'), !team);
+  }
+});
 
 test('los perfiles corporativos pueden crear desde los formularios y el embudo', async () => {
   for (const role of [...leaders, ...executives]) {

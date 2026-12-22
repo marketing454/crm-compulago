@@ -348,11 +348,13 @@ export class PortalStore implements OnApplicationShutdown {
     });
   }
 
-  moveAccountStatus(accountId: number, from: string, status: string, userId: number, ip: string, form: Record<string, unknown>) {
+  moveAccountStatus(user: User, accountId: number, from: string, status: string, ip: string, form: Record<string, unknown>) {
     return this.transaction(async (db) => {
+      const team = canViewCommercialTeam(user);
       const [[account]] = await db.execute<RowDataPacket[]>(
-        "SELECT tipo_cuenta FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
-        [accountId],
+        "SELECT tipo_cuenta FROM usuarios WHERE id=? AND rol='CLIENTE'" +
+          (team ? '' : ' AND ' + commercialAccountOwnerColumn(user) + '=?') + ' FOR UPDATE',
+        team ? [accountId] : [accountId, user.id],
       );
       if (!account) return 'missing';
       const current = String(account.tipo_cuenta ?? '');
@@ -403,7 +405,7 @@ export class PortalStore implements OnApplicationShutdown {
           const event = partial ? 'CUENTA_CONTACTO_COMPLETAR' : 'CUENTA_CONTACTO_CREAR';
           await db.execute(
             'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
-            [userId, event, `Cuenta #${accountId} · ${name}`, ip],
+            [user.id, event, `Cuenta #${accountId} · ${name}`, ip],
           );
         }
       }
@@ -411,7 +413,7 @@ export class PortalStore implements OnApplicationShutdown {
       await db.execute('UPDATE usuarios SET tipo_cuenta=? WHERE id=?', [status, accountId]);
       await db.execute(
         'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
-        [userId, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
+        [user.id, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
       );
       return 'saved';
     });
@@ -615,10 +617,11 @@ export class PortalStore implements OnApplicationShutdown {
 
   moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string) {
     return this.transaction(async (db) => {
+      const team = canViewCommercialTeam(user);
       const [[record]] = await db.execute<RowDataPacket[]>(
         'SELECT estado FROM oportunidades WHERE id=?' +
-          (user.rol === 'ADMIN' ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') + ' FOR UPDATE',
-        user.rol === 'ADMIN' ? [id] : [id, user.id],
+          (team ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') + ' FOR UPDATE',
+        team ? [id] : [id, user.id],
       );
       if (!record) return 'missing';
       if (record.estado === stage) return 'saved';
