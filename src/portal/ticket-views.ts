@@ -5,6 +5,7 @@ import { customerLink, escapeHtml as e, labeledCheckbox } from './portal.views';
 import { categories, states, isClosed } from './sections';
 import { targets, evidence } from './ticket-actions';
 import { canEditCommercialRecord } from './corporate-profiles';
+import { canSeeAccounts, canVisitModulePath } from './module-access';
 
 const back = '<a href="/tickets">← Volver a tickets</a>';
 const csrf = (token: string) => `<input type="hidden" name="csrf" value="${e(token)}">`;
@@ -78,6 +79,7 @@ export function conversation(
  <label hidden>Escalar a<select name="destino">${targets.map((t) => `<option>${t}</option>`).join('')}</select></label>`
     : '';
   const quick = staff
+    && canVisitModulePath(user, '/tickets/plantillas')
     ? `<div class="row">${templates.length ? `<select id="quick" aria-label="Insertar respuesta"><option value="">Insertar respuesta rápida</option>${templates.map((t) => `<option value="${e(t.contenido)}">${e(t.nombre)}</option>`).join('')}</select>` : ''}<a href="/tickets/plantillas">Gestionar respuestas</a></div>`
     : '';
   const reply =
@@ -86,7 +88,7 @@ export function conversation(
       : '<p class="notice">Ticket finalizado. El historial sigue disponible.</p>';
   const canViewCommercial = user.rol === 'CLIENTE' ? ticket.usuario_id === user.id
     : canEditCommercialRecord(user, ticket.asesor, ticket.cuenta_creada_por);
-  const relationLinks = canViewCommercial
+  const relationLinks = canViewCommercial && canSeeAccounts(user)
     ? `<div class="row relation"><a href="/clientes/${Number(ticket.usuario_id)}">${isPlpHibernating() ? 'Ficha de cuenta' : 'Ficha VIP'}</a><a href="/tickets?cliente=${Number(ticket.usuario_id)}">Sus tickets</a></div>`
     : '';
   return (

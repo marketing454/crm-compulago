@@ -1,4 +1,4 @@
-import { contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, publicOpportunityPage, publicRegistration } from './forms';
+import { contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
@@ -20,13 +20,14 @@ import { templatePage, conversation, createForm } from './ticket-views';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, HttpStatus, Module, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpStatus, Module, Param, Post, Req, Res } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
 import { crmEnv } from '../runtime-config';
-import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerColumn, isCommercialExecutive, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerColumn, isCommercialExecutive, isManagedCorporateProfile, isSuperAdmin, managedCorporateProfiles, superAdminApproval } from './corporate-profiles';
+import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, profileModuleKeys } from './module-access';
 import {
   authenticatedPage,
   accountPipeline,
@@ -143,6 +144,7 @@ const toastMessages: Record<string, { text: string; tone: 'ok' | 'info' | 'warn'
   creado: { text: 'Registro creado correctamente.', tone: 'ok' },
   guardado: { text: 'Cambios guardados correctamente.', tone: 'ok' },
   cuenta_creada: { text: 'Cuenta creada correctamente.', tone: 'ok' },
+  permisos_perfil: { text: 'Permisos del perfil actualizados.', tone: 'ok' },
   eliminado: { text: 'Registro eliminado.', tone: 'warn' },
   cuentas_borradas: { text: 'Se borró la selección de cuentas.', tone: 'warn' },
   aprobado: { text: 'Solicitud aprobada correctamente.', tone: 'ok' },
@@ -212,7 +214,13 @@ class PortalController {
     if (!userId) return undefined;
     if (version) {
       const user = await this.store.bySession(userId, version);
-      if (user && roles.has(user.rol)) return user;
+      if (user && roles.has(user.rol)) {
+        if (user.rol === 'SOPORTE' && isManagedCorporateProfile(user.perfil_corporativo)) {
+          user.secciones_ocultas = await this.store.profileVisibility(user.perfil_corporativo);
+        }
+        if (!canVisitModulePath(user, request.url)) throw new ForbiddenException('Tu perfil no tiene acceso a esta sección.');
+        return user;
+      }
     }
     await request.session.destroy();
     return undefined;
@@ -248,7 +256,7 @@ class PortalController {
 
   @Get(['/', '/login', '/views/login.php'])
   loginForm(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
-    if (request.session.userId) return reply.redirect('/dashboard', HttpStatus.FOUND);
+    if (request.session.userId) return reply.redirect('/inicio', HttpStatus.FOUND);
     const query = (request.query ?? {}) as Record<string, string>;
     const notice = query.restablecida ? 'Tu contraseña se actualizó. Ya puedes ingresar.' : '';
     return sendHtml(reply, loginPage(token(request), '', notice));
@@ -256,7 +264,7 @@ class PortalController {
 
   @Get('/olvide-clave')
   forgotForm(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
-    if (request.session.userId) return reply.redirect('/dashboard', HttpStatus.FOUND);
+    if (request.session.userId) return reply.redirect('/inicio', HttpStatus.FOUND);
     return sendHtml(reply, forgotPasswordPage(token(request), request.url.endsWith('?enviado')));
   }
 
@@ -382,7 +390,7 @@ class PortalController {
     request.session.credentialVersion = credentialVersion(user.password);
     token(request);
     await this.store.audit(user.id, 'LOGIN', request.ip);
-    return reply.redirect('/dashboard', HttpStatus.SEE_OTHER);
+    return reply.redirect('/inicio', HttpStatus.SEE_OTHER);
   }
 
   @Post('/logout')
@@ -396,6 +404,45 @@ class PortalController {
     await request.session.destroy();
     if (id) await this.store.audit(id, 'LOGOUT', request.ip);
     return reply.redirect('/login', HttpStatus.SEE_OTHER);
+  }
+
+  @Get('/inicio')
+  async home(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    if (user.rol === 'CLIENTE') return reply.redirect('/dashboard', HttpStatus.FOUND);
+    const module = visibleModuleGroups(user).find((group) => group.key !== 'configuracion');
+    const target = module?.href ?? ['/tickets', '/tickets/plantillas', '/portal/registros', '/perfil']
+      .find((path) => canVisitModulePath(user, path));
+    if (target) return reply.redirect(target, HttpStatus.FOUND);
+    return this.render(reply, request, user, 'Inicio', '<article class="card"><h1>Sin módulos asignados</h1><p>Tu perfil aún no tiene módulos habilitados.</p></article>');
+  }
+
+  @Get('/permisos-perfil')
+  async profilePermissions(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    const { perfil } = (request.query ?? {}) as Record<string, unknown>;
+    if (perfil !== undefined && !isManagedCorporateProfile(perfil)) return reply.code(400).send();
+    const selected = perfil ?? managedCorporateProfiles[0];
+    const hidden = await this.store.profileVisibility(selected);
+    return this.render(reply, request, user, 'Permisos por perfil', profilePermissionForm(token(request), selected, hidden));
+  }
+
+  @Post('/permisos-perfil')
+  async updateProfilePermissions(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    if (!user || !isSuperAdmin(user) || !form || !checkToken(request, form.csrf)) return reply.code(403).send();
+    const { perfil, visible } = form;
+    if (!isManagedCorporateProfile(perfil)) return reply.code(400).send();
+    const selected = visible === undefined ? [] : Array.isArray(visible) ? visible : [visible];
+    if (selected.some((key) => typeof key !== 'string' || !profileModuleKeys.includes(key))) return reply.code(400).send();
+    await this.store.saveProfileVisibility(user, perfil, profileModuleKeys.filter((key) => !selected.includes(key)), request.ip);
+    return reply.redirect('/permisos-perfil?perfil=' + perfil + '&toast=permisos_perfil', HttpStatus.SEE_OTHER);
   }
 
   @Get(['/app/:group', '/app/:group/:sub'])
@@ -412,7 +459,7 @@ class PortalController {
     if (!group) return reply.code(404).send();
     const item = group.items?.find((i) => i.slug === (subKey ?? ''));
     if (!item) return reply.code(404).send();
-    return this.render(reply, request, user, item.label, comingSoonPage(group, item));
+    return this.render(reply, request, user, item.label, comingSoonPage(group, item, user));
   }
 
   @Get('/app/cuentas/estado')
@@ -604,7 +651,7 @@ class PortalController {
       return this.render(reply, request, user, 'PLP en hibernación', plpHibernationPage());
     }
     const [tickets, data] = await Promise.all([
-      this.store.tickets(user),
+      canVisitModulePath(user, '/tickets') ? this.store.tickets(user) : [],
       this.store.summary(user),
     ]);
     const assigned = user.rol === 'SOPORTE' ? tickets.filter((t) => t.soporte_id === user.id) : tickets;
@@ -619,10 +666,10 @@ class PortalController {
     if (!customer) return reply.code(404).send();
     const team = canViewCommercialTeam(user);
     const [benefits, tickets, contacts, opportunities] = await Promise.all([
-      isPlpHibernating() ? [] : this.store.benefits(customer),
-      this.store.tickets(user, undefined, customer.id),
+      isPlpHibernating() || !canVisitModulePath(user, '/plp') ? [] : this.store.benefits(customer),
+      canVisitModulePath(user, '/tickets') ? this.store.tickets(user, undefined, customer.id) : [],
       this.store.accountContacts(customer.id),
-      user.rol !== 'CLIENTE'
+      user.rol !== 'CLIENTE' && canSeeOpportunities(user)
         ? this.store.query(
             'SELECT o.id,o.fecha_cierre,o.lineas_solucion,o.estado,u.nombre asesor FROM oportunidades o JOIN usuarios u ON u.id=o.asesor_id WHERE o.cliente_id=?' +
               (team ? '' : ' AND o.' + commercialOpportunityOwnerColumn(user) + '=?') + ' ORDER BY o.id DESC LIMIT 5',
@@ -1077,6 +1124,9 @@ class PortalController {
         .code(user.rol === 'ADMIN' ? HttpStatus.LOCKED : HttpStatus.NOT_FOUND).send();
     }
     if (key && (!user || !Object.hasOwn(sections(user), key))) return reply.code(403).send();
+    if (user && key === 'oportunidades' && form.action === 'guardar' && !canSeeAccounts(user)) {
+      return reply.code(403).send({ message: 'Para guardar oportunidades, tu perfil necesita acceso a Cuentas.' });
+    }
     const scope = moduleScope(key ?? '', request.query as Record<string, string>, Boolean(user && canViewCommercialTeam(user)));
     if (
       !scope ||

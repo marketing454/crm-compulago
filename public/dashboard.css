@@ -384,7 +384,7 @@
 .co-status .co-card-heading { flex-wrap: wrap; }
 .co-status ul { display: grid; flex: 1; list-style: none; padding: 0; }
 .co-status li { border-top: 1px solid var(--co-line); }
-.co-status li a {
+.co-status li > :is(a, div) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(26px, auto) 16px;
   align-items: center;
@@ -397,12 +397,12 @@
   text-decoration: none;
 }
 .co-status a:hover { background: var(--co-soft); }
-.co-status a span, .co-distribution li span {
+.co-status li > :is(a, div) span, .co-distribution li span {
   display: flex;
   align-items: center;
   gap: 9px;
 }
-.co-status a b { justify-self: center; font-size: 18px; }
+.co-status li > :is(a, div) b { justify-self: center; font-size: 18px; }
 .co-status a .icon { width: 15px; height: 15px; color: var(--co-muted); }
 .co-dot {
   width: 8px;

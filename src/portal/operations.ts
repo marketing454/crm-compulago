@@ -15,7 +15,7 @@ import {
 } from './sections';
 import { projectedLevel } from '../loyalty/progress';
 import { isPlpHibernating, isPlpOperation } from '../loyalty/plp-access';
-import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, corporateAccessRole, isCorporateProfile, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, corporateAccessRole, isCorporateProfile, isManagedCorporateProfile, superAdminApproval } from './corporate-profiles';
 
 export class OperationError extends Error {}
 function ensure(valid: unknown, message = 'Revisa los campos del formulario.'): asserts valid {
@@ -230,7 +230,7 @@ export async function operate(
   } else if (key === 'registros' && action === 'solicitar') {
     ensure(admin || support || user.id === 0);
     const role = field('rol');
-    const corporate = isCorporateProfile(role);
+    const corporate = isManagedCorporateProfile(role);
     const email = field('email', 254).toLowerCase();
     ensure(corporate || (user.id !== 0 && ['CLIENTE', 'SOPORTE'].includes(role)), 'Selecciona un perfil válido.');
     ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));

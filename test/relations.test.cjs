@@ -173,12 +173,11 @@ test('perfil, recuperación de contraseña y exportación CSV están habilitados
   assert.match(opportunitiesHtml, /href="\/portal\/oportunidades\/exportar"/);
 });
 
-test('el registro comparte la portada del ingreso y muestra los cinco perfiles del CRM', () => {
+test('el registro comparte la portada del ingreso y ofrece los cuatro perfiles de equipo', () => {
   const { publicRegistration } = require('../dist/portal/forms');
   const html = publicRegistration('tok', false);
   assert.match(html, /class="signin"[\s\S]*?crm-equipo-comercial\.webp[\s\S]*?action="\/registro"/);
   assert.deepEqual([...html.matchAll(/<option value="[^"]+">([^<]+)<\/option>/g)].map((match) => match[1]), [
-    'SuperAdmin',
     'Jefe',
     'Coordinador/Líder Corporativo',
     'Ejecutivo Corporativo',
@@ -211,7 +210,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   const { accountPipeline, comingSoonPage } = require('../dist/portal/portal.views');
   assert.deepEqual(
     moduleGroups.map((g) => g.label),
-    ['Dashboard', 'Cuentas', 'Oportunidades', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Configuración'],
+    ['Dashboard', 'Cuentas', 'Oportunidades', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil', 'Configuración'],
   );
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin', pendientes: 0 };
   const cuentasHtml = authenticatedPage('Cuentas', admin, 'tok', '<p>ok</p>', '/portal/clientes');
@@ -220,7 +219,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   const nav = cuentasHtml.match(/<nav class="crm-navigation"[^>]*>([\s\S]+?)<\/nav>/)[1];
   assert.deepEqual(
     [...nav.matchAll(/<a [^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
-    ['Dashboard', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'Calendario', 'Informes', 'PLP', 'Usuarios'],
+    ['Dashboard', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil'],
   );
   assert.match(nav, /data-tip="Cuentas" aria-current="page"/);
   assert.match(nav, /aria-expanded="true" aria-controls="sidebar-cuentas"/);

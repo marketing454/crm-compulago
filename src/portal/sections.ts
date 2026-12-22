@@ -1,6 +1,7 @@
 import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
+import { canVisitModulePath } from './module-access';
 import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
 export interface ModuleSubItem {
@@ -13,7 +14,7 @@ export interface ModuleSubItem {
 }
 
 export interface ModuleGroup {
-  key: 'dashboard' | 'cuentas' | 'oportunidades' | 'informes' | 'calendario' | 'plp' | 'usuarios' | 'configuracion';
+  key: 'dashboard' | 'cuentas' | 'oportunidades' | 'informes' | 'calendario' | 'plp' | 'usuarios' | 'permisos' | 'configuracion';
   label: string;
   icon: string;
   href: string;
@@ -126,6 +127,14 @@ export const moduleGroups: ModuleGroup[] = [
     description: 'Administración de usuarios internos (administradores y agentes), departamentos, accesos y auditoría.',
   },
   {
+    key: 'permisos',
+    label: 'Permisos por perfil',
+    icon: 'ShieldCheck',
+    href: '/permisos-perfil',
+    description: 'Visibilidad de módulos y secciones por perfil.',
+    adminOnly: true,
+  },
+  {
     key: 'configuracion',
     label: 'Configuración',
     icon: 'Settings',
@@ -134,11 +143,15 @@ export const moduleGroups: ModuleGroup[] = [
   },
 ];
 
-export function visibleModuleGroups(user: Pick<User, 'rol'>) {
-  return moduleGroups.filter((group) => {
-    if (group.key === 'plp') return !isPlpHibernating() || user.rol === 'ADMIN';
-    if (user.rol === 'CLIENTE') return group.key === 'configuracion';
-    return !group.adminOnly || user.rol === 'ADMIN';
+export function visibleModuleGroups(user: Pick<User, 'rol' | 'perfil_corporativo' | 'secciones_ocultas'>) {
+  return moduleGroups.flatMap((group) => {
+    if (group.key === 'permisos' && !isSuperAdmin(user)) return [];
+    if (group.key === 'plp' && isPlpHibernating() && user.rol !== 'ADMIN') return [];
+    if (user.rol === 'CLIENTE' && group.key !== 'configuracion' && group.key !== 'plp') return [];
+    if (group.adminOnly && user.rol !== 'ADMIN') return [];
+    const items = group.items?.filter((item) => canVisitModulePath(user, item.href));
+    const href = canVisitModulePath(user, group.href) ? group.href : items?.[0]?.href;
+    return href ? [{ ...group, href, items }] : [];
   });
 }
 

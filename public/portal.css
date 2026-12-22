@@ -5404,3 +5404,78 @@ tr.row-item {
     margin-left: 0;
   }
 }
+.profile-permissions {
+  display: grid;
+  gap: 18px;
+}
+.profile-permission-heading p {
+  margin-top: 6px;
+  color: #526c67;
+}
+.profile-permission-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-permission-tabs a {
+  padding: 10px 14px;
+  border: 1px solid #d1ded8;
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 650;
+}
+.profile-permission-tabs [aria-current="page"] {
+  border-color: #006b54;
+  background: #e1f4ec;
+  color: #104e40;
+}
+.profile-permission-form {
+  gap: 0;
+  padding: 0;
+}
+.profile-permission-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 12px;
+  padding: clamp(16px, 2.4vw, 28px);
+}
+.profile-permission-module {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  border: 1px solid #d8e5df;
+  border-radius: 12px;
+  background: #f7faf9;
+  padding: 14px;
+}
+.profile-permission-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.profile-permission-parent {
+  font-weight: 700;
+}
+.profile-permission-sections {
+  display: grid;
+  gap: 10px;
+  margin-inline-start: 10px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid #cbddd5;
+}
+.profile-permission-choice.task-checkbox-label:has(input:checked) .task-checkbox-text > span {
+  opacity: 1;
+  color: inherit;
+  text-decoration: none;
+}
+.profile-permission-choice .task-checkbox-text > span::after {
+  display: none;
+}
+.profile-permission-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 16px clamp(16px, 2.4vw, 28px);
+  border-top: 1px solid #d8e5df;
+}

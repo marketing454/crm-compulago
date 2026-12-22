@@ -2,7 +2,8 @@ import { accountDocument } from './accounts';
 import { escapeHtml as e, icon, labeledCheckbox, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
-import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
+import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
 import { editableOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions } from './opportunities';
@@ -29,8 +30,9 @@ function input(
 function select(label: string, name: string, options: string[], value: unknown = '') {
   return `<label>${label}<select name="${name}">${options.map((o) => `<option ${o === value ? 'selected' : ''}>${e(o)}</option>`).join('')}</select></label>`;
 }
-function profileSelect(label: string, selected: unknown = '', legacy = false) {
-  const options: [string, string][] = Object.entries(corporateProfiles);
+function profileSelect(label: string, selected: unknown = '', legacy = false, publicSignup = false) {
+  const options: [string, string][] = publicSignup ? managedCorporateProfiles.map((profile) => [profile, corporateProfiles[profile]])
+    : Object.entries(corporateProfiles);
   if (legacy) options.push(['CLIENTE', 'Cliente'], ['SOPORTE', 'Soporte']);
   return `<label>${label}<select name="rol" required><option value="">Selecciona tu perfil</option>${options.map(([value, text]) =>
     `<option value="${e(value)}"${selected === value ? ' selected' : ''}>${e(text)}</option>`,
@@ -156,7 +158,7 @@ export function publicRegistration(token: string, sent: boolean, error = '') {
     ${sent ? '<p class="notice" role="status">Solicitud recibida. Un SuperAdmin revisará tu acceso.</p>' : `
       ${hidden(token)}
       ${input('Nombre completo', 'nombre', '', 'text', 'required maxlength="100" autocomplete="name"')}
-      ${profileSelect('Perfil')}
+      ${profileSelect('Perfil', '', false, true)}
       ${input('Teléfono', 'telefono', '', 'tel', 'required maxlength="50" autocomplete="tel"')}
       ${input('Correo corporativo', 'email', '', 'email', 'required maxlength="254" autocomplete="email" placeholder="nombre@empresa.com"')}
       <label>Contraseña${passwordInput('new-password', 72, 8)}</label>
@@ -165,6 +167,29 @@ export function publicRegistration(token: string, sent: boolean, error = '') {
     <a href="/login">Volver al ingreso</a>
   </form>`);
 }
+export function profilePermissionForm(token: string, profile: ManagedCorporateProfile, hiddenSections: readonly string[]) {
+  const tabs = managedCorporateProfiles.map((item) => `<a href="/permisos-perfil?perfil=${item}"${item === profile ? ' aria-current="page"' : ''}>
+    ${e(corporateProfiles[item])}</a>`).join('');
+  const control = (key: string, label: string, parent = false) =>
+    labeledCheckbox(label, `name="visible" value="${e(key)}"`, !hiddenSections.includes(key),
+      'profile-permission-choice' + (parent ? ' profile-permission-parent' : ''));
+  return `<div class="profile-permissions">
+    <header class="profile-permission-heading"><h1>Permisos por perfil</h1>
+      <p>Marca lo que verá cada perfil. Si desactivas un módulo, sus secciones también se ocultan. Para crear oportunidades o tickets, habilita Cuentas.</p></header>
+    <nav class="profile-permission-tabs" aria-label="Perfiles del CRM">${tabs}</nav>
+    <form class="card fields profile-permission-form" method="post" action="/permisos-perfil">
+      ${hidden(token)}<input type="hidden" name="perfil" value="${profile}">
+      <div class="profile-permission-grid">${profileModuleCatalog.map(({ key, label, sections }) =>
+        `<div class="profile-permission-module" role="group" aria-label="${e(label)}">
+          ${control(key, label, true)}
+          ${key === 'plp' && isPlpHibernating() ? '<small>PLP está en hibernación.</small>' : ''}
+          ${sections.length ? `<div class="profile-permission-sections">${sections.map((section) => control(section.key, section.label)).join('')}</div>` : ''}
+        </div>`).join('')}</div>
+      <div class="profile-permission-footer"><button type="submit">${icon('Save')}Guardar permisos</button></div>
+    </form>
+  </div>`;
+}
+
 export function contactPage(token: string, sent = false, error = '') {
   const fields =
     hidden(token) +
@@ -338,8 +363,9 @@ export async function modulePage(
   const admin = user.rol === 'ADMIN',
     staff = admin || user.rol === 'SOPORTE';
   const plpActive = !isPlpHibernating();
-  const canCreateAccount = canCreateCommercialAccount(user);
-  const create = admin || (staff && ['registros', 'oportunidades'].includes(key)) || (key === 'clientes' && canCreateAccount)
+  const accountsVisible = canSeeAccounts(user);
+  const canCreateAccount = canCreateCommercialAccount(user) && accountsVisible;
+  const create = (key === 'oportunidades' ? staff && accountsVisible : admin || (staff && key === 'registros') || (key === 'clientes' && canCreateAccount))
     ? creation[key] : '';
   const prefix = scope ? scope + '&amp;' : '';
   const path = '/portal/' + key + (scope ? '?' + scope : '');
@@ -408,7 +434,7 @@ export async function modulePage(
       items.push(deleteBtn(id, 'esta solicitud'));
     } else if (key === 'oportunidades' && staff) {
       if (canEditCommercialRecord(user, row._agente, row._autor)) {
-        items.push(modeLink('Pencil', 'Editar oportunidad', id));
+        if (accountsVisible) items.push(modeLink('Pencil', 'Editar oportunidad', id));
         items.push(deleteBtn(id, 'esta oportunidad'));
       }
     } else if (admin) {
@@ -424,7 +450,7 @@ export async function modulePage(
     row &&
     actions(row) &&
     ((key === 'clientes' && ((plpActive && query.ajuste) || admin)) ||
-      (key === 'oportunidades' && canEditCommercialRecord(user, row._agente, row._autor)) ||
+      (key === 'oportunidades' && accountsVisible && canEditCommercialRecord(user, row._agente, row._autor)) ||
       (key === 'registros' && admin && row.Estado === 'PENDIENTE') ||
       (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
   const adding = create && query.nuevo === '1' && !id;

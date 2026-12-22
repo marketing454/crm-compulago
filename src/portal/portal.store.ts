@@ -12,7 +12,8 @@ import { accountDocument, invalidAccountDocumentFields, validContactPhone } from
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin, type ManagedCorporateProfile } from './corporate-profiles';
+import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
 
 export interface User extends RowDataPacket {
   id: number;
@@ -20,6 +21,7 @@ export interface User extends RowDataPacket {
   email: string | null;
   rol: string;
   perfil_corporativo?: string | null;
+  secciones_ocultas?: readonly string[];
   nivel: string | null;
   agente_id: number | null;
 }
@@ -95,6 +97,7 @@ export class PortalStore implements OnApplicationShutdown {
 
   async readiness(withSessions: boolean) {
     await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -102,6 +105,25 @@ export class PortalStore implements OnApplicationShutdown {
     if (!this.pool) throw new Error('Configura la base de datos en CRM_DB_NAME y CRM_DB_USER.');
     const [rows] = await this.pool.execute<T[]>(sql, values);
     return rows;
+  }
+
+  async profileVisibility(profile: ManagedCorporateProfile) {
+    const [entry] = await this.query('SELECT secciones_ocultas FROM crm_perfil_visibilidad WHERE perfil=?', [profile]);
+    return entry ? hiddenProfileSections(entry.secciones_ocultas) : [];
+  }
+
+  saveProfileVisibility(user: User, profile: ManagedCorporateProfile, hidden: string[], ip: string) {
+    if (!isSuperAdmin(user)) throw new OperationError('Se requiere un SuperAdmin.');
+    return this.transaction(async (db) => {
+      await db.execute(
+        'INSERT INTO crm_perfil_visibilidad(perfil,secciones_ocultas) VALUES(?,?) ON DUPLICATE KEY UPDATE secciones_ocultas=VALUES(secciones_ocultas)',
+        [profile, JSON.stringify(hiddenProfileSections(hidden))],
+      );
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'VISIBILIDAD_PERFIL', 'Actualizó los permisos del perfil ' + profile, ip],
+      );
+    });
   }
 
   async change(
@@ -489,7 +511,7 @@ export class PortalStore implements OnApplicationShutdown {
         ? this.query<RowDataPacket>("SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre")
         : [],
       staff ? this.query<RowDataPacket>('SELECT id,nombre FROM departamentos ORDER BY nombre') : [],
-      staff ? this.templates(user) : [],
+      staff && canVisitModulePath(user, '/tickets/plantillas') ? this.templates(user) : [],
     ]);
     return { posts, attachments, names, agents, departments, templates };
   }
@@ -609,7 +631,7 @@ export class PortalStore implements OnApplicationShutdown {
     }
 
     const [opportunities, accounts, executives] = await Promise.all([
-      this.query<RowDataPacket>(
+      canSeeOpportunities(user) ? this.query<RowDataPacket>(
         `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
           o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.numero_factura,
@@ -624,11 +646,11 @@ export class PortalStore implements OnApplicationShutdown {
          ${opClause}
          ORDER BY o.valor_estimado DESC, o.id DESC`,
         opArgs,
-      ),
-      this.query<RowDataPacket>(
+      ) : [],
+      canSeeAccounts(user) ? this.query<RowDataPacket>(
         `SELECT id,agente_id,cuenta_creada_por,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
         acctArgs,
-      ),
+      ) : [],
       this.query<RowDataPacket>(
         "SELECT id,nombre,rol FROM usuarios WHERE rol IN ('SOPORTE','ADMIN')" +
           (restricted ? ' AND id=?' : '') +
@@ -648,7 +670,7 @@ export class PortalStore implements OnApplicationShutdown {
     const support = user.rol === 'SOPORTE';
     const client = user.rol === 'CLIENTE';
     const [levels, agents] = await Promise.all([
-      client
+      client || !canSeeAccounts(user)
         ? []
         : this.query<RowDataPacket>(
             "SELECT nivel,COUNT(*) total FROM usuarios WHERE rol='CLIENTE'" +

@@ -7,12 +7,22 @@ export const corporateProfiles = {
 } as const;
 
 export type CorporateProfile = keyof typeof corporateProfiles;
+export const managedCorporateProfiles = ['JEFE', 'LIDER_CORPORATIVO', 'EJECUTIVO_CORP', 'EJECUTIVO_B2B_STORE'] as const;
+export type ManagedCorporateProfile = typeof managedCorporateProfiles[number];
 export const superAdminApproval = 'APROBAR_SUPERADMIN';
 
 type StaffAccess = { rol: string; perfil_corporativo?: string | null };
 
 export function isCorporateProfile(value: unknown): value is CorporateProfile {
   return typeof value === 'string' && Object.hasOwn(corporateProfiles, value);
+}
+
+export function isManagedCorporateProfile(value: unknown): value is ManagedCorporateProfile {
+  return managedCorporateProfiles.some((profile) => profile === value);
+}
+
+export function isSuperAdmin(user: StaffAccess) {
+  return user.rol === 'ADMIN' && (user.perfil_corporativo == null || user.perfil_corporativo === 'SUPERADMIN');
 }
 
 export function corporateAccessRole(profile: CorporateProfile) {
