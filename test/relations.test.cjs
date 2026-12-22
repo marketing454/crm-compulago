@@ -259,7 +259,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   assert.match(opening, /name="contacto_cargo" required/);
   assert.match(opening, /name="contacto_correo" type="email" maxlength/);
   assert.doesNotMatch(opening, /name="contacto_correo"[^>]*required/);
-  assert.doesNotMatch(accountPipeline([{ _id: 1, Cuenta: 'Consulta' }]), /data-pipeline-editable|data-account-move/);
+  assert.doesNotMatch(accountPipeline([{ _id: 1, Cuenta: 'Consulta' }]), /data-pipeline-editable|data-account-move|data-open-quick-account/);
 
   const usuariosHtml = authenticatedPage('Usuarios', admin, 'tok', '<p>ok</p>', '/portal/usuarios');
   assert.match(usuariosHtml, /data-tip="Usuarios" aria-current="page"/);
@@ -379,15 +379,26 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
   assert.match(publicOpportunityPage('tok'), /name="linea_9"/);
 });
 
-test('el alta rápida de Oportunidades comparte los campos del formulario de Cuentas', async () => {
+test('el alta rápida de Oportunidades y del embudo comparten los campos del formulario de Cuentas', async () => {
+  const { pipelineAccountDialogs } = require('../dist/portal/forms');
+  const { accountPipeline } = require('../dist/portal/portal.views');
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin' };
   const store = { query: async () => [] };
   const opportunityHtml = await modulePage(store, admin, 'oportunidades', 'Oportunidades', [], 'tok', { nuevo: '1' });
   const accountHtml = await modulePage(store, admin, 'clientes', 'Cuentas', [], 'tok', { nuevo: '1' });
+  const pipelineHtml = accountPipeline([], true, 'tok', admin) + await pipelineAccountDialogs(store, 'tok');
+  const [pipelineDialog] = pipelineHtml.match(/<dialog id="quick-account"[\s\S]*?<\/dialog>/);
+  assert.match(pipelineHtml, /class="pipeline-tool pipeline-create-account" data-open-quick-account\s+aria-haspopup="dialog" aria-controls="quick-account">[\s\S]*?Crear cuenta<\/button>/);
+  assert.match(pipelineDialog, /action="\/portal\/clientes\/alta-rapida"/);
+  assert.match(pipelineDialog, /<button type="submit">Crear cuenta<\/button>/);
+  const ids = [...pipelineHtml.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+  assert.equal(ids.length, new Set(ids).size);
   assert.match(opportunityHtml, /data-open-quick-account[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?data-icon="UserPlus"/);
   const [dialog] = opportunityHtml.match(/<dialog id="quick-account"[\s\S]*?<\/dialog>/);
   assert.match(dialog, /action="\/portal\/clientes\/alta-rapida"/);
   assert.match(dialog, /Crear y asociar/);
+  assert.deepEqual([...pipelineDialog.matchAll(/name="([^"]+)"/g)].map((match) => match[1]),
+    [...dialog.matchAll(/name="([^"]+)"/g)].map((match) => match[1]));
   assert.deepEqual([...dialog.matchAll(/name="([^"]+)"/g)].map((match) => match[1]),
     [...accountHtml.matchAll(/name="([^"]+)"/g)].map((match) => match[1]).filter((name) => name !== 'action'));
 });

@@ -1824,6 +1824,15 @@ input[type='search']:focus {
   background: #175347;
   color: #fff;
 }
+.pipeline-tool.pipeline-create-account {
+  border-color: #00795d;
+  background: #00795d;
+  color: #fff;
+}
+.pipeline-tool.pipeline-create-account:hover {
+  border-color: #00634e;
+  background: #00634e;
+}
 .pipeline-filters > summary,
 .account-stage-options > summary,
 .pipeline-card-move > summary {

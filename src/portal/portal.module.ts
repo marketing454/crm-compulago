@@ -1,4 +1,4 @@
-import { contactPage, modulePage, pipelineAccountEditor, pipelineOpportunityDialog, publicOpportunityPage, publicRegistration } from './forms';
+import { contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, publicOpportunityPage, publicRegistration } from './forms';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
@@ -142,6 +142,7 @@ declare module 'fastify' {
 const toastMessages: Record<string, { text: string; tone: 'ok' | 'info' | 'warn' }> = {
   creado: { text: 'Registro creado correctamente.', tone: 'ok' },
   guardado: { text: 'Cambios guardados correctamente.', tone: 'ok' },
+  cuenta_creada: { text: 'Cuenta creada correctamente.', tone: 'ok' },
   eliminado: { text: 'Registro eliminado.', tone: 'warn' },
   cuentas_borradas: { text: 'Se borró la selección de cuentas.', tone: 'warn' },
   aprobado: { text: 'Solicitud aprobada correctamente.', tone: 'ok' },
@@ -421,11 +422,11 @@ class PortalController {
     if (user.rol === 'CLIENTE') return reply.code(403).send();
     const admin = user.rol === 'ADMIN';
     const csrf = token(request);
-    const [rows, editor] = await Promise.all([
+    const [rows, dialogs] = await Promise.all([
       this.store.accountPipeline(user),
-      admin ? pipelineAccountEditor(this.store, csrf) : '',
+      admin ? pipelineAccountDialogs(this.store, csrf) : '',
     ]);
-    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + editor + pipelineOpportunityDialog(csrf));
+    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + dialogs + pipelineOpportunityDialog(csrf));
   }
 
   @Post('/app/cuentas/estado/oportunidades')

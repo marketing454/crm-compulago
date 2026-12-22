@@ -90,36 +90,40 @@ function accountDocumentInputs(person: Record<string, unknown> | undefined, requ
 }
 
 function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false) {
-  return createFormSection('account-identification', 'Datos de la cuenta', 'Building2',
+  const section = editing ? 'account-edit' : 'account';
+  return createFormSection(section + '-identification', 'Datos de la cuenta', 'Building2',
     `<div class="account-create-grid account-create-identity">
       <div data-account-document>
         <div class="account-document-row">
           ${accountDocumentInputs(person, editing ? '' : 'required ')}
           <button type="button" class="btn secondary" data-document-check aria-label="Consultar ID / NIT">${icon('Search')}Consultar</button>
         </div>
-        <div id="account-document-result" class="account-document-result" role="status"></div>
+        <div id="${section}-document-result" class="account-document-result" role="status"></div>
       </div>
       ${input('Nombre o razón social', 'nombre_empresa', person?.nombre_empresa, 'text', 'required maxlength="180"')}
     </div>`,
-  ) + createFormSection('account-contact', 'Contacto principal', 'ContactRound',
+  ) + createFormSection(section + '-contact', 'Contacto principal', 'ContactRound',
     '<div class="account-create-grid account-create-contact">' +
     input('Nombre', 'contacto_nombre', person?.contacto_nombre, 'text', 'maxlength="150"') +
     input('Teléfono', 'contacto_telefono', person?.contacto_telefono, 'tel', 'maxlength="50" placeholder="+57 300 000 0000"') +
     input('Correo electrónico', 'contacto_correo', person?.contacto_correo, 'email', 'maxlength="254" placeholder="nombre@empresa.com"') +
     (editing ? `<label hidden data-edit-contact-role>Cargo del contacto<select name="contacto_cargo" disabled><option value="">Seleccionar</option>${contactRoles.map((role) => `<option>${e(role)}</option>`).join('')}</select></label>` : '') +
     '</div>',
-  ) + createFormSection('account-classification', 'Clasificación', 'SlidersHorizontal',
+  ) + createFormSection(section + '-classification', 'Clasificación', 'SlidersHorizontal',
     `<div class="account-create-grid account-create-classification">${accountClassification(person, !editing)}${accountOwner(advisors, assigned)}</div>`,
   );
 }
 
-export async function pipelineAccountEditor(store: PortalStore, token: string) {
-  return quickAccountDialog(token, await store.query<AccountAdvisor>(accountAdvisors), true);
+export async function pipelineAccountDialogs(store: PortalStore, token: string) {
+  const advisors = await store.query<AccountAdvisor>(accountAdvisors);
+  return quickAccountDialog(token, advisors, 'create') + quickAccountDialog(token, advisors, 'edit');
 }
 
-function quickAccountDialog(token: string, advisors: AccountAdvisor[], editing = false) {
+function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'associate' | 'create' | 'edit' = 'associate') {
+  const editing = mode === 'edit';
   const dialog = editing ? 'quick-account-edit' : 'quick-account';
   const title = editing ? 'Editar cuenta' : 'Crear cuenta';
+  const saveLabel = mode === 'associate' ? 'Crear y asociar' : editing ? 'Guardar cambios' : 'Crear cuenta';
   return `<dialog id="${dialog}" class="quick-account-dialog" aria-labelledby="${dialog}-title">
     <form class="card fields account-create" method="post" action="${editing ? '/app/cuentas/estado/editar' : '/portal/clientes/alta-rapida'}" data-quick-account>
       <div class="quick-account-header"><h2 id="${dialog}-title">${title}</h2><button type="button" class="icon-btn" data-close-quick-account aria-label="Cerrar">${icon('X')}</button></div>
@@ -132,7 +136,7 @@ function quickAccountDialog(token: string, advisors: AccountAdvisor[], editing =
       ${editing ? '<p class="quick-account-status" data-quick-edit-status role="status"></p>' : ''}
       <div class="account-create-actions">
         <button class="btn secondary" type="button" data-close-quick-account>Cancelar</button>
-        <button type="submit"${editing ? ' disabled' : ''}>${editing ? 'Guardar cambios' : 'Crear y asociar'}</button>
+        <button type="submit"${editing ? ' disabled' : ''}>${saveLabel}</button>
       </div>
     </form>
   </dialog>`;

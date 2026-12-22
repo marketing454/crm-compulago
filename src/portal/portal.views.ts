@@ -317,10 +317,10 @@ function pipelineQuickLink(href: string, label: string, symbol: string) {
 }
 
 function pipelineBoard({
-  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, serverFiltered = false,
+  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', serverFiltered = false,
 }: {
   forecast?: boolean; editable: boolean; title: string; count: number; stages: number;
-  stageOptions: string; filters: string; columns: string; list: string; serverFiltered?: boolean;
+  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; serverFiltered?: boolean;
 }) {
   const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
   const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
@@ -329,6 +329,7 @@ function pipelineBoard({
       <div><h1>${title}</h1><p data-pipeline-summary aria-live="polite">${count} ${entity} en ${stages} etapas</p></div>
       <div class="pipeline-tools">
         <label class="pipeline-search">${icon('Search')}<input type="search" maxlength="180" data-pipeline-search placeholder="${search}" aria-label="${search}"></label>
+        ${primaryAction}
         <details class="pipeline-filters${serverFiltered ? ' has-filters' : ''}" data-pipeline-popover${serverFiltered ? ' data-server-filtered' : ''}>
           <summary class="pipeline-tool">${icon('SlidersHorizontal')}Filtros</summary>
           <div class="pipeline-filter-panel">
@@ -418,6 +419,8 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
   return pipelineBoard({
     editable: canMove, title: 'Estado de cuentas', count: accounts.length, stages: stages.length, columns,
     list: '/portal/clientes',
+    primaryAction: canMove ? `<button type="button" class="pipeline-tool pipeline-create-account" data-open-quick-account
+      aria-haspopup="dialog" aria-controls="quick-account">${icon('Plus')}Crear cuenta</button>` : '',
     stageOptions: stages.map(([status]) => {
       const known = byStatus.has(status);
       return `<option value="${known ? e(status) : '__sin_estado'}">${e(known ? label(status) : status)}</option>`;

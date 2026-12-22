@@ -1075,43 +1075,60 @@ function connectOpportunityAccount(picker) {
   const dialog = document.querySelector('#quick-account');
   const open = picker.querySelector('[data-open-quick-account]');
   if (!dialog || !open) return;
+  function associate(account) {
+    selectAccount(account);
+    search.focus();
+  }
+  connectQuickAccount(dialog, open, {
+    prepare(taxId) {
+      closeMenu();
+      const query = search.value.trim();
+      if (!select.value && isNit(query)) taxId.value = query.slice(0, taxId.maxLength);
+    },
+    onCreated: associate,
+    onSelectExisting: associate,
+  });
+}
+
+function connectQuickAccount(dialog, open, { prepare, onCreated, onSelectExisting }) {
   const form = dialog.querySelector('form');
   const taxId = form.elements.namedItem('tax_id');
+  const body = form.querySelector('.quick-account-body');
   const lookup = form.querySelector('[data-account-document]');
   const error = form.querySelector('[data-quick-account-error]');
   const save = form.querySelector('button[type="submit"]');
   const dismiss = [...form.querySelectorAll('[data-close-quick-account]')];
   let saving = false;
 
-  function associate(account) {
-    selectAccount(account);
+  const selectExisting = onSelectExisting && ((account) => {
+    if (saving) return;
     dialog.close();
-    search.focus();
-  }
+    onSelectExisting(account);
+  });
 
   function showError(message, account) {
     error.textContent = message;
-    if (account) {
-      const use = document.createElement('button');
-      use.type = 'button';
+    if (Number(account?.id) > 0) {
+      const use = document.createElement(selectExisting ? 'button' : 'a');
       use.className = 'btn secondary';
-      use.textContent = 'Usar esta cuenta';
-      use.addEventListener('click', () => associate(account));
+      if (selectExisting) {
+        use.type = 'button';
+        use.textContent = 'Usar esta cuenta';
+        use.addEventListener('click', () => selectExisting(account));
+      } else {
+        use.textContent = 'Abrir cuenta';
+        use.href = '/clientes/' + Number(account.id);
+      }
       error.append(use);
     }
     error.hidden = false;
-    error.focus();
   }
 
-  connectAccountDocument(lookup, (account) => {
-    if (!saving) associate(account);
-  });
+  connectAccountDocument(lookup, selectExisting);
   open.addEventListener('click', () => {
-    closeMenu();
     form.reset();
     error.hidden = true;
-    const query = search.value.trim();
-    if (!select.value && isNit(query)) taxId.value = query.slice(0, taxId.maxLength);
+    prepare?.(taxId);
     taxId.dispatchEvent(new Event('input'));
     dialog.showModal();
     taxId.focus();
@@ -1127,6 +1144,7 @@ function connectOpportunityAccount(picker) {
     saving = true;
     error.hidden = true;
     save.disabled = true;
+    body.inert = true;
     for (const button of dismiss) button.disabled = true;
     try {
       const response = await fetch(form.action, {
@@ -1135,14 +1153,20 @@ function connectOpportunityAccount(picker) {
         body: new URLSearchParams(new FormData(form)),
       });
       const result = await response.json();
-      if (response.ok && result.id) associate(result);
-      else showError(result.message || 'No se pudo crear la cuenta. Intenta de nuevo.', result.account);
+      if (response.ok && result.id) {
+        dialog.close();
+        onCreated(result);
+      } else {
+        showError(result.message || 'No se pudo crear la cuenta. Intenta de nuevo.', result.account);
+      }
     } catch {
       showError('No se pudo confirmar el alta. Consulta el NIT antes de volver a intentar.');
     } finally {
       saving = false;
       save.disabled = false;
+      body.inert = false;
       for (const button of dismiss) button.disabled = false;
+      if (dialog.open && !error.hidden) error.focus();
     }
   });
 }
@@ -1151,6 +1175,13 @@ const standardAccountDocument = document.querySelector('main > form [data-accoun
 if (standardAccountDocument) connectAccountDocument(standardAccountDocument);
 const opportunityAccount = document.querySelector('[data-opportunity-account]');
 if (opportunityAccount) connectOpportunityAccount(opportunityAccount);
+const pipelineCreateAccount = document.querySelector('.pipeline-tools [data-open-quick-account]');
+const quickAccountDialog = document.querySelector('#quick-account');
+if (pipelineCreateAccount && quickAccountDialog) {
+  connectQuickAccount(quickAccountDialog, pipelineCreateAccount, {
+    onCreated: () => location.assign('/app/cuentas/estado?toast=cuenta_creada'),
+  });
+}
 for (const input of document.querySelectorAll('[data-cop-amount]')) {
   function formatValue(group) {
     const text = input.value.trim();
