@@ -19,7 +19,7 @@ export PATH="$node_bin:$PATH"
 node -e 'if (![24, 26].includes(Number(process.versions.node.split(".")[0]))) process.exit(1)'
 
 npm_command=("$node_bin/npm")
-node_runtime="$(realpath -- "$node_bin/node")"
+node_runtime="$("$node_bin/node" -p 'process.execPath')"
 npm_cli="${node_runtime%/*}/../lib/node_modules/npm/bin/npm-cli.js"
 if [[ -f "$npm_cli" ]]; then
   npm_command=("$node_bin/node" "$npm_cli")
