@@ -18,7 +18,7 @@ import {
   verticalSegments,
 } from './sections';
 import {
-  editableOpportunitySolution, isOpenOpportunity, isWonOpportunity,
+  editableOpportunitySolution, isActiveForecastOpportunity, isWonOpportunity,
   forecastStageStates, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
 } from './opportunities';
 
@@ -627,7 +627,7 @@ export function commercialDashboard(
   const percentage = (numerator: number, denominator: number) => percent(numerator, denominator) + ' %';
   const ratio = (value: number) => value.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '×';
   const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`;
-  const active = opportunities.filter((row) => isOpenOpportunity(row.estado));
+  const active = opportunities.filter((row) => isActiveForecastOpportunity(row.estado));
   const won = opportunities.filter((row) => isWonOpportunity(row.estado));
   const lost = opportunities.filter((row) => row.estado === 'PERDIDA');
   const forecastValue = sum(active);

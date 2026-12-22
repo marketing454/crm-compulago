@@ -28,6 +28,17 @@ export const forecastStageStates: Record<OpportunityStage, string[]> = {
   PERDIDA: ['PERDIDA', 'ABANDONADA'],
 };
 
+const activeForecastStates = new Set([
+  ...forecastStageStates.ES,
+  ...forecastStageStates.POC,
+  ...forecastStageStates.CO,
+  ...forecastStageStates.PF,
+]);
+
+export function isActiveForecastOpportunity(state: unknown) {
+  return typeof state === 'string' && activeForecastStates.has(state);
+}
+
 export function isOpportunityWorkflowStage(value: string): value is OpportunityStage {
   return Object.hasOwn(opportunityWorkflow, value);
 }

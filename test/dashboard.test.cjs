@@ -52,6 +52,27 @@ test('el ranking ordena el forecast activo y conserva los filtros en sus enlaces
   assert.equal(query.get('hasta'), '2026-12-15');
 });
 
+test('el forecast activo suma el valor completo de las cuatro etapas abiertas', () => {
+  const states = ['ES', 'POC', 'CO', 'PF', 'F', 'GANADA', 'PERDIDA', 'ABANDONADA', ''];
+  const values = ['1000000.25', '2000000.25', '3000000.25', '4000000.50', '5000000.00', '6000000.00', '7000000.00', '8000000.00', '9000000.00'];
+  const opportunities = states.map((estado, index) => ({
+    id: index + 1, asesor_id: 3, estado, valor_estimado: values[index], dias: 70,
+  }));
+  const render = () => commercialDashboard({ rol: 'ADMIN', id: 2 }, {
+    ...data, opportunities, executives: [{ id: 3, nombre: 'Laura' }],
+  });
+  const before = render();
+  assert.match(before, /4 oportunidades abiertas.*\$10\.000\.001,25 de forecast activo/);
+  assert.match(before, /Forecast activo<\/span><strong>.*?\$10\.000\.001,25.*?<small>4 negocios abiertos<\/small>/);
+  assert.match(before, /Total \(4\)<\/th><td colspan="6">\$10\.000\.001,25<\/td>/);
+  assert.match(before, /aria-valuenow="10000001.25"/);
+
+  opportunities[3].estado = 'F';
+  const after = render();
+  assert.match(after, /3 oportunidades abiertas.*\$6\.000\.000,75 de forecast activo/);
+  assert.match(after, /Monto ganado<\/span><strong>.*?\$15\.000\.000,5.*?<small>3 oportunidades ganadas<\/small>/);
+});
+
 test('las prioridades distinguen vencidos, hoy y siete días sin incluir negocios cerrados', () => {
   const { commercialPriorities } = require('../dist/portal/commercial-priorities');
   const groups = commercialPriorities([
