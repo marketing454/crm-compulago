@@ -5479,3 +5479,54 @@ tr.row-item {
   padding: 16px clamp(16px, 2.4vw, 28px);
   border-top: 1px solid #d8e5df;
 }
+.commercial-goals {
+  display: grid;
+  gap: 20px;
+}
+.commercial-goals-heading p {
+  margin-top: 6px;
+  color: #526c67;
+}
+.commercial-goal-card {
+  padding: 0;
+}
+.commercial-goal-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px clamp(16px, 2.4vw, 28px);
+  font-size: 18px;
+}
+.commercial-goal-card h2 span {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  place-items: center;
+  color: #006b54;
+  background: #e4f3ee;
+}
+.commercial-goal-card h2 .icon { width: 18px; height: 18px; }
+.commercial-goal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 280px) max-content;
+  align-items: end;
+  gap: 12px;
+  padding: 16px clamp(16px, 2.4vw, 28px);
+  border-top: 1px solid #d8e5df;
+}
+.commercial-goal-label {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+.commercial-goal-row button { justify-content: center; }
+.commercial-goal-row .account-create-error { grid-column: 1 / -1; }
+.commercial-goal-empty {
+  padding: 16px clamp(16px, 2.4vw, 28px);
+  border-top: 1px solid #d8e5df;
+  color: #526c67;
+}
+@media (max-width: 620px) {
+  .commercial-goal-row { grid-template-columns: minmax(0, 1fr) max-content; }
+  .commercial-goal-label { grid-column: 1 / -1; }
+}

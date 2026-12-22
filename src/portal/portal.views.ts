@@ -18,8 +18,8 @@ import {
   verticalSegments,
 } from './sections';
 import {
-  editableOpportunitySolution, isOpenOpportunity, isOpportunityStage, isWonOpportunity,
-  forecastStageStates, opportunityGroups, opportunityProbability, opportunityStateLabel, opportunityStates, opportunityWorkflow, savedOpportunitySolutions,
+  editableOpportunitySolution, isOpenOpportunity, isWonOpportunity,
+  forecastStageStates, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
 } from './opportunities';
 
 export function escapeHtml(value: unknown) {
@@ -573,7 +573,7 @@ export function commercialDashboard(
     const width = digits * 0.68 + separators * 0.34 + symbols * 0.86;
     return `<span class="co-fit-value" style="--co-value-width:${width.toFixed(2)}"${width > 9 ? ' data-co-wide' : ''}>${e(text)}</span>`;
   };
-  const { filters, opportunities, accounts, executives } = data;
+  const { filters, opportunities, accounts, executives, teamGoal } = data;
   const accountsVisible = canSeeAccounts(user);
   const opportunitiesVisible = canSeeOpportunities(user);
   const opportunityListVisible = canVisitModulePath(user, '/portal/oportunidades');
@@ -595,7 +595,6 @@ export function commercialDashboard(
   const active = opportunities.filter((row) => isOpenOpportunity(row.estado));
   const won = opportunities.filter((row) => isWonOpportunity(row.estado));
   const lost = opportunities.filter((row) => row.estado === 'PERDIDA');
-  const abandoned = opportunities.filter((row) => row.estado === 'ABANDONADA');
   const forecastValue = sum(active);
   const wonValue = sum(won);
   const lostValue = sum(lost);
@@ -607,7 +606,7 @@ export function commercialDashboard(
   if (filters.ejecutivo) filterParams.set('ejecutivo', String(filters.ejecutivo));
   const queryLink = (path: string, params: URLSearchParams) =>
     e(path + (params.size ? '?' + params.toString() : ''));
-  const reportLink = (key?: 'grupo' | 'estado', value?: string) => {
+  const reportLink = (key?: 'grupo' | 'etapa', value?: string) => {
     const params = new URLSearchParams(filterParams);
     params.delete('ejecutivo');
     if (teamAccess && filters.ejecutivo) params.set('agente', String(filters.ejecutivo));
@@ -688,38 +687,46 @@ export function commercialDashboard(
   const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
   const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
     opportunities.some((row) => !ownerKey(row[opportunityOwner]));
-  const quota = 130_000_000;
-  const quotaOwners = scopedExecutives.filter((executive) => executive.rol === 'SOPORTE').length;
-  const target = quotaOwners * quota;
+  const teamOverview = teamAccess && !filters.ejecutivo;
+  const target = Number((teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? 0);
+  const targetLabel = teamOverview ? 'Meta del equipo' : teamAccess ? 'Meta del ejecutivo' : 'Mi meta';
   const coverage = target ? forecastValue / target : 0;
   const attainment = percent(wonValue, target);
   const gaugeValue = Math.min(100, Math.max(0, target ? wonValue / target * 100 : 0));
   const closingBase = 33;
   const closingProbability = Math.min(100, Math.round(coverage * closingBase));
+  const stageRows = (Object.keys(opportunityWorkflow) as OpportunityStage[]).map((stage) => {
+    const entries = opportunities.filter((row) => forecastStageStates[stage].includes(String(row.estado)));
+    const name = opportunityWorkflow[stage];
+    const label = stage === 'PERDIDA' ? name : `${name} (${stage})`;
+    return { stage, label, count: entries.length, value: sum(entries) };
+  });
+  const stageTotal = stageRows.reduce((total, row) => total + row.count, 0);
 
   const overview = `<section class="co-pair" id="panorama" aria-label="Panorama comercial">
     <article class="co-card co-forecast">
-      <header class="co-card-heading"><h2>Valor de forecast</h2><small>Meta por ejecutivo: ${money(quota)}</small></header>
+      <header class="co-card-heading"><h2>Valor de forecast</h2>${canVisitModulePath(user, '/metas-comerciales')
+        ? `<a class="co-goals-link" href="/metas-comerciales">${icon('Goal')}Configurar metas</a>` : ''}</header>
       <div class="co-forecast-main">
         <div class="co-forecast-amount co-active-value"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'negocio abierto', 'negocios abiertos')}</small></div>
         <div class="co-forecast-amount"><span>Monto ganado</span><strong>${fitValue(money(wonValue))}</strong><small>${countLabel(won.length, 'oportunidad ganada', 'oportunidades ganadas')}</small></div>
-        <div class="co-gauge" role="meter" aria-label="Avance frente a la meta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${attainment} % de la meta">
+        <div class="co-gauge"${target ? ` role="meter" aria-label="Avance frente a la meta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${attainment} % de la meta"` : ''}>
           <svg viewBox="0 0 180 103" aria-hidden="true"><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-track"/><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-fill" pathLength="100" stroke-dasharray="${gaugeValue} 100"/></svg>
-          <div><strong>${fitValue(attainment.toLocaleString('es-CO') + ' %')}</strong><small>de la meta</small></div>
+          <div><strong>${target ? fitValue(attainment.toLocaleString('es-CO') + ' %') : '—'}</strong><small>${target ? 'de la meta' : 'Meta sin definir'}</small></div>
         </div>
       </div>
       <dl class="co-forecast-stats">
-        <div><dt>Meta total</dt><dd>${fitValue(money(target))}</dd><small>${countLabel(quotaOwners, 'ejecutivo', 'ejecutivos')}</small></div>
-        <div><dt>Cobertura</dt><dd>${fitValue(ratio(coverage))}</dd><small>Objetivo: ${ratio(3)}</small></div>
-        <div><dt>Prob. de cierre</dt><dd>${fitValue(closingProbability + ' %')}</dd><small>Base: ${closingBase} %</small></div>
+        <div><dt>${targetLabel}</dt><dd>${target ? fitValue(money(target)) : 'Sin definir'}</dd></div>
+        <div><dt>Cobertura</dt><dd>${target ? fitValue(ratio(coverage)) : '—'}</dd><small>Objetivo: ${ratio(3)}</small></div>
+        <div><dt>Prob. de cierre</dt><dd>${target ? fitValue(closingProbability + ' %') : '—'}</dd><small>Base: ${closingBase} %</small></div>
         <div><dt>Monto perdido</dt><dd>${fitValue(money(lostValue))}</dd><small>${countLabel(lost.length, 'oportunidad', 'oportunidades')}</small></div>
       </dl>
     </article>
     <article class="co-card co-status">
-      <header class="co-card-heading"><h2>Estado de oportunidades</h2><small>${opportunities.length} en total</small></header>
-      <ul>${Object.entries({ abiertas: active, ganadas: won, abandonadas: abandoned, perdidas: lost }).map(([group, rows]) => {
-        const content = `<span><i class="co-dot co-dot-${group}"></i>${opportunityGroups[group as keyof typeof opportunityGroups].label}</span><small>${percentage(rows.length, opportunities.length)}</small><b>${rows.length}</b>`;
-        return `<li>${opportunityListVisible ? `<a href="${reportLink('grupo', group)}">${content}${icon('ArrowUpRight')}</a>` : `<div>${content}</div>`}</li>`;
+      <header class="co-card-heading"><h2>Estado de oportunidades</h2><small>${stageTotal} en total</small></header>
+      <ul>${stageRows.map(({ stage, label, count }) => {
+        const content = `<span><i class="co-dot co-dot-${stage.toLowerCase()}"></i>${e(label)}</span><small>${percentage(count, stageTotal)}</small><b>${count}</b>`;
+        return `<li>${opportunityListVisible ? `<a href="${reportLink('etapa', stage)}">${content}${icon('ArrowUpRight')}</a>` : `<div>${content}</div>`}</li>`;
       }).join('')}</ul>
     </article>
   </section>`;
@@ -765,7 +772,7 @@ export function commercialDashboard(
       <span class="co-bar" aria-hidden="true"><i style="width:${percent(Number(count), accounts.length)}%"></i></span></div>`).join('')}</div>
   </article>`;
 
-  const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', rol: '' }] : [])].map((executive) => {
+  const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', meta: null }] : [])].map((executive) => {
     const id = Number(executive.id);
     const portfolio = accounts.filter((row) => ownerKey(row[accountOwner]) === id);
     const assignedActive = active.filter((row) => ownerKey(row[opportunityOwner]) === id);
@@ -775,7 +782,7 @@ export function commercialDashboard(
       conversion: percentage(portfolio.filter(reachedForecast).length, impactedAccounts),
       activeCount: assignedActive.length, value: sum(assignedActive),
       won: sum(won.filter((row) => ownerKey(row[opportunityOwner]) === id)),
-      target: executive.rol === 'SOPORTE' ? quota : 0,
+      target: Number(executive.meta ?? 0),
     };
   });
   const executiveRows = team.map((row) =>
@@ -787,7 +794,7 @@ export function commercialDashboard(
     <div class="co-table-wrap" tabindex="0" role="region" aria-labelledby="executive-title"><table class="co-table co-team-table">
       <thead><tr>${['Ejecutivo', 'Cuentas', 'Impactadas', '% impacto', '% a forecast', 'Forecast', 'Forecast activo', 'Meta', 'Cobertura', 'Ganado'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${executiveRows || '<tr><td colspan="10" class="co-priority-empty">No hay ejecutivos para mostrar.</td></tr>'}</tbody>
-      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${money(target)}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
+      <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${target ? money(target) : '—'}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
     </table></div>
   </article>`;
   const ranked = team.filter((row) => row.id && row.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);
@@ -826,25 +833,21 @@ export function commercialDashboard(
       : '<div class="co-empty">No hay soluciones con valor activo en este período.</div>'}
   </article>`;
 
-  const stageRows = opportunityStates.map((state) => {
-    const entries = opportunities.filter((row) => row.estado === state);
-    return { state, count: entries.length, value: sum(entries) };
-  }).filter(({ state, count }) => count || isOpportunityStage(state));
   const maxStage = Math.max(1, ...stageRows.map((stage) => stage.value));
   const breakdown = `<section class="co-card" id="etapas" aria-labelledby="stage-title">
     <header class="co-card-heading"><h2 id="stage-title">Desglose de oportunidades en forecast</h2>
       <div class="co-switch" data-commercial-stage-switch role="group" aria-label="Presentación del desglose" hidden><button type="button" data-stage-view="chart" aria-pressed="true" aria-controls="stage-chart">${icon('ChartNoAxesColumn')}Gráfico</button><button type="button" data-stage-view="table" aria-pressed="false" aria-controls="stage-table">${icon('Table2')}Tabla</button></div>
     </header>
     <div class="co-stages" id="stage-chart" role="group" aria-label="Valor de las oportunidades por etapa">${stageRows.map((item) =>
-      `<${opportunityListVisible ? 'a' : 'div'} class="co-stage"${opportunityListVisible ? ` href="${reportLink('estado', item.state)}"` : ''} title="${e(opportunityStateLabel(item.state))}"><div><b>${e(item.state)}</b><small>${countLabel(item.count, 'oportunidad', 'oportunidades')}</small></div><strong>${fitValue(money(item.value))}</strong><span class="co-bar" aria-hidden="true"><i style="width:${percent(item.value, maxStage)}%"></i></span></${opportunityListVisible ? 'a' : 'div'}>`,
+      `<${opportunityListVisible ? 'a' : 'div'} class="co-stage"${opportunityListVisible ? ` href="${reportLink('etapa', item.stage)}"` : ''} title="${e(item.label)}"><div><b>${item.stage === 'PERDIDA' ? 'Perdido' : item.stage}</b><small>${countLabel(item.count, 'oportunidad', 'oportunidades')}</small></div><strong>${fitValue(money(item.value))}</strong><span class="co-bar" aria-hidden="true"><i style="width:${percent(item.value, maxStage)}%"></i></span></${opportunityListVisible ? 'a' : 'div'}>`,
     ).join('')}</div>
     <div class="co-table-wrap co-stage-table" id="stage-table" tabindex="0" role="region" aria-label="Tabla de oportunidades por etapa"><table class="co-table">
       <thead><tr><th scope="col">Etapa</th><th scope="col">Oportunidades</th><th scope="col">Valor</th></tr></thead>
       <tbody>${stageRows.map((item) => {
-        const label = e(opportunityStateLabel(item.state));
-        return `<tr><th scope="row">${opportunityListVisible ? `<a href="${reportLink('estado', item.state)}">${label}</a>` : label}</th><td>${item.count}</td><td>${money(item.value)}</td></tr>`;
+        const label = e(item.label);
+        return `<tr><th scope="row">${opportunityListVisible ? `<a href="${reportLink('etapa', item.stage)}">${label}</a>` : label}</th><td>${item.count}</td><td>${money(item.value)}</td></tr>`;
       }).join('')}</tbody>
-      <tfoot><tr><th scope="row">Total</th><td>${opportunities.length}</td><td>${money(sum(opportunities))}</td></tr></tfoot>
+      <tfoot><tr><th scope="row">Total</th><td>${stageTotal}</td><td>${money(stageRows.reduce((total, row) => total + row.value, 0))}</td></tr></tfoot>
     </table></div>
   </section>`;
 

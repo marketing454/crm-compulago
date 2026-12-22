@@ -1,4 +1,4 @@
-import { contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
+import { commercialGoalForm, contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
@@ -145,6 +145,7 @@ const toastMessages: Record<string, { text: string; tone: 'ok' | 'info' | 'warn'
   guardado: { text: 'Cambios guardados correctamente.', tone: 'ok' },
   cuenta_creada: { text: 'Cuenta creada correctamente.', tone: 'ok' },
   permisos_perfil: { text: 'Permisos del perfil actualizados.', tone: 'ok' },
+  meta_comercial: { text: 'Meta comercial actualizada.', tone: 'ok' },
   eliminado: { text: 'Registro eliminado.', tone: 'warn' },
   cuentas_borradas: { text: 'Se borró la selección de cuentas.', tone: 'warn' },
   aprobado: { text: 'Solicitud aprobada correctamente.', tone: 'ok' },
@@ -416,6 +417,36 @@ class PortalController {
       .find((path) => canVisitModulePath(user, path));
     if (target) return reply.redirect(target, HttpStatus.FOUND);
     return this.render(reply, request, user, 'Inicio', '<article class="card"><h1>Sin módulos asignados</h1><p>Tu perfil aún no tiene módulos habilitados.</p></article>');
+  }
+
+  @Get('/metas-comerciales')
+  async commercialGoals(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    const goals = await this.store.commercialGoals(user);
+    return this.render(reply, request, user, 'Metas comerciales', commercialGoalForm(token(request), goals));
+  }
+
+  @Post('/metas-comerciales')
+  async updateCommercialGoal(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    if (!user || !form || !checkToken(request, form.csrf)) return reply.code(403).send();
+    const id = form.id === '0' ? 0 : typeof form.id === 'string' ? positiveInt(form.id) : undefined;
+    if (id == null || typeof form.monto !== 'string') return reply.code(400).send();
+    try {
+      await this.store.saveCommercialGoal(user, id, form.monto, request.ip);
+      return reply.redirect('/metas-comerciales?toast=meta_comercial#meta-' + id, HttpStatus.SEE_OTHER);
+    } catch (error) {
+      if (!(error instanceof OperationError)) throw error;
+      const csrf = token(request);
+      const goals = await this.store.commercialGoals(user);
+      const content = commercialGoalForm(csrf, goals, { id, value: form.monto, message: error.message });
+      return sendHtml(reply, authenticatedPage('Metas comerciales', user, csrf, content, '/metas-comerciales'), 400);
+    }
   }
 
   @Get('/permisos-perfil')

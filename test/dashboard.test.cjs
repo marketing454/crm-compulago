@@ -24,7 +24,7 @@ test('el gráfico vacío conserva valores cero y la tabla accesible sin JavaScri
   const html = commercialDashboard({ rol: 'SOPORTE', nombre: '<Ana>', id: 3 }, data);
   assert.doesNotMatch(html, /NaN|Infinity/);
   assert.match(html, /0 oportunidades abiertas/);
-  assert.equal((html.match(/class="co-stage"[^>]*>.*?style="width:0%"/g) || []).length, 5);
+  assert.equal((html.match(/class="co-stage"[^>]*>.*?style="width:0%"/g) || []).length, 6);
   assert.match(html, /id="stage-table" tabindex="0"/);
   assert.doesNotMatch(html, /id="bi-ejecutivo"/);
 });
@@ -130,4 +130,42 @@ test('Jefe y Líder consultan la cartera del equipo y mueven sus propias oportun
     assert.match(html, /data-pipeline-readonly[\s\S]*Oportunidad del equipo/);
     assert.equal([...html.matchAll(/name="origen"/g)].length, 1);
   }
+});
+
+test('el resumen cuenta toda la cartera por las seis etapas del forecast', () => {
+  const html = commercialDashboard({ rol: 'ADMIN', nombre: 'Ana', id: 2 }, {
+    filters: { ejecutivo: 3, desde: '2026-01-01' }, executives: [], accounts: [],
+    opportunities: ['ES', ...Array(12).fill('NUEVA'), 'COTIZADA', 'POC', 'CO', 'PF', 'F', 'GANADA', 'PERDIDA', 'ABANDONADA']
+      .map((estado, index) => ({ id: index + 1, asesor_id: 3, estado, valor_estimado: 100 })),
+  });
+  const card = html.match(/<article class="co-card co-status">([\s\S]*?)<\/article>/)[1];
+  assert.match(card, /21 en total/);
+  assert.match(card, /Estudio \(ES\)<\/span><small>67 %<\/small><b>14<\/b>/);
+  assert.match(card, /Facturado \(F\)<\/span><small>10 %<\/small><b>2<\/b>/);
+  assert.match(card, /Perdido<\/span><small>10 %<\/small><b>2<\/b>/);
+  assert.doesNotMatch(card, /Abiertas|Ganadas|Abandonadas|Perdidas/);
+  assert.deepEqual([...card.matchAll(/href="\/portal\/oportunidades\?[^"]*desde=2026-01-01&amp;agente=3&amp;etapa=([^"]+)"/g)]
+    .map(([, stage]) => stage), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
+});
+
+test('el tablero usa la meta general y la meta individual según el alcance', () => {
+  const admin = { rol: 'ADMIN', id: 1 };
+  const executive = { rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', id: 3, nombre: 'Laura', meta: '40000000.00' };
+  const inputs = {
+    filters: {}, accounts: [], executives: [executive], teamGoal: '100000000.00',
+    opportunities: [{ id: 1, asesor_id: 3, creada_por: 3, estado: 'F', valor_estimado: 20000000 }],
+  };
+  const team = commercialDashboard(admin, inputs);
+  assert.match(team, /Meta del equipo[\s\S]*?\$100\.000\.000/);
+  assert.match(team, /aria-valuetext="20 % de la meta"/);
+  assert.match(team, /<td>\$40\.000\.000<\/td>/);
+  for (const [user, filters, label] of [[admin, { ejecutivo: 3 }, 'Meta del ejecutivo'], [executive, {}, 'Mi meta']]) {
+    const individual = commercialDashboard(user, { ...inputs, filters });
+    assert.ok(individual.includes(label));
+    assert.match(individual, /aria-valuetext="50 % de la meta"/);
+    assert.doesNotMatch(individual, /\$100\.000\.000/);
+  }
+  const empty = commercialDashboard(admin, { ...inputs, teamGoal: null });
+  assert.match(empty, /<dt>Meta del equipo<\/dt><dd>Sin definir<\/dd>/);
+  assert.doesNotMatch(empty, /130\.000\.000|aria-valuetext="0 % de la meta"/);
 });

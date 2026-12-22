@@ -1,4 +1,4 @@
-import { isManagedCorporateProfile, isSuperAdmin } from './corporate-profiles';
+import { canManageCommercialGoals, isManagedCorporateProfile, isSuperAdmin } from './corporate-profiles';
 
 type ModuleAccess = {
   rol: string;
@@ -8,6 +8,7 @@ type ModuleAccess = {
 
 export const profileModuleCatalog = [
   { key: 'dashboard', label: 'Dashboard', sections: [] },
+  { key: 'metas', label: 'Metas comerciales', sections: [] },
   { key: 'cuentas', label: 'Cuentas', sections: [
     { key: 'cuentas.listado', label: 'Listado de cuentas' },
     { key: 'cuentas.estado', label: 'Estado (Pipeline)' },
@@ -64,6 +65,7 @@ export function canVisitModulePath(user: ModuleAccess, url: string) {
     return false;
   }
   if (path === '/permisos-perfil') return isSuperAdmin(user);
+  if (path === '/metas-comerciales') return canManageCommercialGoals(user) && canSeeSection(user, 'metas');
   if (path === '/dashboard') return canSeeSection(user, 'dashboard');
   if (path === '/app/cuentas/estado/oportunidades') {
     return canSeeSection(user, 'cuentas.estado') && canSeeSection(user, 'oportunidades.listado');

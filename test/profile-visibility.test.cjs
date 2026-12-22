@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { profilePermissionForm } = require('../dist/portal/forms');
+const { commercialGoalForm, profilePermissionForm } = require('../dist/portal/forms');
 const { canVisitModulePath, profileModuleKeys } = require('../dist/portal/module-access');
 const { operate } = require('../dist/portal/operations');
 const { PortalStore } = require('../dist/portal/portal.store');
@@ -67,4 +67,33 @@ test('el registro rechaza las solicitudes de SuperAdmin sin guardar datos', asyn
   const form = { action: 'solicitar', rol: 'SUPERADMIN', email: 'prueba@ejemplo.test' };
   await assert.rejects(operate(db, { id: 0, rol: 'PUBLICO' }, 'registros', form, '127.0.0.1'), /perfil válido/);
   await assert.rejects(operate(db, executive([]), 'registros', form, '127.0.0.1'), /perfil válido/);
+});
+
+test('Metas comerciales solo se muestra a quienes administran el equipo y acepta metas por destinatario', async () => {
+  const managers = [admin, { rol: 'SOPORTE', perfil_corporativo: 'JEFE' }, { rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO' }];
+  for (const user of managers) {
+    assert.equal(canVisitModulePath(user, '/metas-comerciales'), true);
+    assert.equal(visibleModuleGroups(user).some(({ key }) => key === 'metas'), true);
+  }
+  for (const user of [executive([]), { rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_B2B_STORE' }, { rol: 'CLIENTE' },
+    { rol: 'SOPORTE', perfil_corporativo: 'JEFE', secciones_ocultas: ['metas'] }]) {
+    assert.equal(canVisitModulePath(user, '/metas-comerciales'), false);
+    assert.equal(visibleModuleGroups(user).some(({ key }) => key === 'metas'), false);
+  }
+  const html = commercialGoalForm('test', { team: '100000000.00', executives: [{ id: 5, nombre: 'Ana', monto: '40000000.50' }] });
+  assert.match(html, /id="meta-0"[\s\S]*?100\.000\.000,00/);
+  assert.match(html, /id="meta-5"[\s\S]*?40\.000\.000,50/);
+  const store = Object.create(PortalStore.prototype);
+  const writes = [];
+  store.transaction = async (work) => work({ execute: async (sql, params) => {
+    writes.push({ sql, params });
+    return sql.startsWith('SELECT') ? [params[0] === 5 ? [{ id: 5 }] : []] : [{}];
+  } });
+  assert.throws(() => store.saveCommercialGoal(executive([]), 0, '500', '127.0.0.1'), /no puede administrar/);
+  assert.throws(() => store.saveCommercialGoal(admin, 0, '0', '127.0.0.1'), /mayor que cero/);
+  await assert.rejects(store.saveCommercialGoal(admin, 6, '500', '127.0.0.1'), /ya no pertenece/);
+  await store.saveCommercialGoal(admin, 5, '40.000.000,50', '127.0.0.1');
+  assert.deepEqual(writes.find(({ sql }) => sql.startsWith('INSERT INTO crm_metas_comerciales')).params, [5, '40000000.50']);
+  await store.saveCommercialGoal(admin, 0, '', '127.0.0.1');
+  assert.deepEqual(writes.find(({ sql }) => sql.startsWith('DELETE FROM crm_metas_comerciales')).params, [0]);
 });

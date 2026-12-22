@@ -2,7 +2,7 @@ import { accountDocument } from './accounts';
 import { escapeHtml as e, icon, labeledCheckbox, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
-import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -179,7 +179,9 @@ export function profilePermissionForm(token: string, profile: ManagedCorporatePr
     <nav class="profile-permission-tabs" aria-label="Perfiles del CRM">${tabs}</nav>
     <form class="card fields profile-permission-form" method="post" action="/permisos-perfil">
       ${hidden(token)}<input type="hidden" name="perfil" value="${profile}">
-      <div class="profile-permission-grid">${profileModuleCatalog.map(({ key, label, sections }) =>
+      <div class="profile-permission-grid">${profileModuleCatalog
+        .filter(({ key }) => key !== 'metas' || canManageCommercialGoals({ rol: 'SOPORTE', perfil_corporativo: profile }))
+        .map(({ key, label, sections }) =>
         `<div class="profile-permission-module" role="group" aria-label="${e(label)}">
           ${control(key, label, true)}
           ${key === 'plp' && isPlpHibernating() ? '<small>PLP está en hibernación.</small>' : ''}
@@ -187,6 +189,41 @@ export function profilePermissionForm(token: string, profile: ManagedCorporatePr
         </div>`).join('')}</div>
       <div class="profile-permission-footer"><button type="submit">${icon('Save')}Guardar permisos</button></div>
     </form>
+  </div>`;
+}
+
+export function commercialGoalForm(
+  token: string,
+  goals: Awaited<ReturnType<PortalStore['commercialGoals']>>,
+  attempt?: { id: number; value: string; message: string },
+) {
+  const goal = (id: number, label: string, saved: unknown) => {
+    const error = attempt?.id === id ? attempt : undefined;
+    const value = saved == null ? '' : formatOpportunityAmount(String(saved));
+    return `<form id="meta-${id}" class="commercial-goal-row" method="post" action="/metas-comerciales">
+      ${hidden(token, id)}
+      <div class="commercial-goal-label"><strong>${e(label)}</strong></div>
+      ${input('Meta (COP)', 'monto', error?.value ?? value, 'text',
+        `inputmode="decimal" maxlength="20" pattern="${opportunityAmountPattern}" placeholder="Sin definir" data-cop-amount aria-label="Meta en pesos para ${e(label)}"`)}
+      <button type="submit" aria-label="Guardar meta de ${e(label)}">${icon('Save')}Guardar</button>
+      ${error ? `<p class="account-create-error" role="alert">${e(error.message)}</p>` : ''}
+    </form>`;
+  };
+  const removedExecutive = attempt && attempt.id !== 0 && !goals.executives.some((row) => Number(row.id) === attempt.id);
+  return `<div class="commercial-goals">
+    <div class="commercial-goals-heading"><h1>Metas comerciales</h1>
+      <p>Define las metas vigentes en pesos colombianos. Deja el valor vacío para quitar una meta.</p></div>
+    ${removedExecutive ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : ''}
+    <section class="card commercial-goal-card" aria-labelledby="team-goal-title">
+      <h2 id="team-goal-title"><span>${icon('Goal')}</span>Meta general</h2>
+      ${goal(0, 'Equipo comercial', goals.team)}
+    </section>
+    <section class="card commercial-goal-card" aria-labelledby="individual-goal-title">
+      <h2 id="individual-goal-title"><span>${icon('Users')}</span>Metas por ejecutivo corporativo</h2>
+      ${goals.executives.length
+        ? goals.executives.map((row) => goal(Number(row.id), String(row.nombre), row.monto)).join('')
+        : '<p class="commercial-goal-empty">Aún no hay ejecutivos corporativos registrados.</p>'}
+    </section>
   </div>`;
 }
 

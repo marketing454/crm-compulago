@@ -10,9 +10,9 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
-import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
+import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin, type ManagedCorporateProfile } from './corporate-profiles';
+import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive, isSuperAdmin, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
 
 export interface User extends RowDataPacket {
@@ -98,6 +98,7 @@ export class PortalStore implements OnApplicationShutdown {
   async readiness(withSessions: boolean) {
     await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
     await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
+    await this.query('SELECT destinatario_id,monto FROM crm_metas_comerciales LIMIT 0');
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -123,6 +124,46 @@ export class PortalStore implements OnApplicationShutdown {
         'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
         [user.id, 'VISIBILIDAD_PERFIL', 'Actualizó los permisos del perfil ' + profile, ip],
       );
+    });
+  }
+
+  async commercialGoals(user: User) {
+    if (!canManageCommercialGoals(user)) throw new OperationError('Tu perfil no puede administrar metas.');
+    const [[team], executives] = await Promise.all([
+      this.query('SELECT monto FROM crm_metas_comerciales WHERE destinatario_id=0'),
+      this.query(`SELECT u.id,u.nombre,m.monto
+        FROM usuarios u LEFT JOIN crm_metas_comerciales m ON m.destinatario_id=u.id
+        WHERE u.rol='SOPORTE' AND u.perfil_corporativo='EJECUTIVO_CORP' ORDER BY u.nombre,u.id`),
+    ]);
+    return { team: team?.monto ?? null, executives };
+  }
+
+  saveCommercialGoal(user: User, recipient: number, input: string, ip: string) {
+    if (!canManageCommercialGoals(user)) throw new OperationError('Tu perfil no puede administrar metas.');
+    const value = input.trim();
+    const amount = value ? parseOpportunityAmount(value) : null;
+    if (amount === undefined || (amount !== null && Number(amount) <= 0)) {
+      throw new OperationError('Ingresa una meta mayor que cero en pesos colombianos, con hasta dos decimales.');
+    }
+    return this.transaction(async (db) => {
+      if (recipient !== 0) {
+        const [[executive]] = await db.execute<RowDataPacket[]>(
+          "SELECT id FROM usuarios WHERE id=? AND rol='SOPORTE' AND perfil_corporativo='EJECUTIVO_CORP' FOR UPDATE", [recipient],
+        );
+        if (!executive) throw new OperationError('Este usuario ya no pertenece a los ejecutivos corporativos.');
+      }
+      if (amount === null) {
+        await db.execute('DELETE FROM crm_metas_comerciales WHERE destinatario_id=?', [recipient]);
+      } else {
+        await db.execute(
+          `INSERT INTO crm_metas_comerciales(destinatario_id,monto) VALUES(?,?)
+           ON DUPLICATE KEY UPDATE monto=VALUES(monto)`,
+          [recipient, amount],
+        );
+      }
+      const subject = recipient === 0 ? 'del equipo' : 'del ejecutivo #' + recipient;
+      await db.execute('INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'META_COMERCIAL', (amount === null ? 'Quitó la meta ' : 'Actualizó la meta ') + subject, ip]);
     });
   }
 
@@ -630,7 +671,7 @@ export class PortalStore implements OnApplicationShutdown {
       acctArgs.push(filters.categoria);
     }
 
-    const [opportunities, accounts, executives] = await Promise.all([
+    const [opportunities, accounts, executives, [teamGoal]] = await Promise.all([
       canSeeOpportunities(user) ? this.query<RowDataPacket>(
         `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
@@ -652,17 +693,24 @@ export class PortalStore implements OnApplicationShutdown {
         acctArgs,
       ) : [],
       this.query<RowDataPacket>(
-        "SELECT id,nombre,rol FROM usuarios WHERE rol IN ('SOPORTE','ADMIN')" +
-          (restricted ? ' AND id=?' : '') +
-          ' ORDER BY nombre',
+        `SELECT u.id,u.nombre,u.rol,m.monto meta
+         FROM usuarios u LEFT JOIN crm_metas_comerciales m
+           ON m.destinatario_id=u.id AND u.rol='SOPORTE' AND u.perfil_corporativo='EJECUTIVO_CORP'
+         WHERE u.rol IN ('SOPORTE','ADMIN')` +
+          (restricted ? ' AND u.id=?' : '') +
+          ' ORDER BY u.nombre',
         restricted ? [user.id] : [],
       ),
+      !restricted && !execId && canSeeOpportunities(user)
+        ? this.query('SELECT monto FROM crm_metas_comerciales WHERE destinatario_id=0')
+        : [],
     ]);
     return {
       filters,
       opportunities,
       accounts,
       executives,
+      teamGoal: teamGoal?.monto ?? null,
     };
   }
 

@@ -113,7 +113,7 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
     await store.commercialSummary(user, { ejecutivo: 99 });
     assert.match(queries[0].sql, /WHERE o.creada_por=\?/);
     assert.match(queries[1].sql, /WHERE rol='CLIENTE' AND cuenta_creada_por=\?/);
-    assert.match(queries[2].sql, /AND id=\?/);
+    assert.match(queries[2].sql, /AND u.id=\?/);
     assert.deepEqual(queries.map(({ params }) => params), [[user.id], [user.id], [user.id]]);
     const rendered = commercialDashboard(user, {
       filters: {}, executives: [user],

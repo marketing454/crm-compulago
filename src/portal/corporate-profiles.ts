@@ -34,6 +34,10 @@ export function canViewCommercialTeam(user: StaffAccess) {
     (user.perfil_corporativo === 'JEFE' || user.perfil_corporativo === 'LIDER_CORPORATIVO'));
 }
 
+export function canManageCommercialGoals(user: StaffAccess) {
+  return isSuperAdmin(user) || (user.rol === 'SOPORTE' && canViewCommercialTeam(user));
+}
+
 export function isCommercialExecutive(user: StaffAccess) {
   return user.rol === 'SOPORTE' &&
     (user.perfil_corporativo === 'EJECUTIVO_CORP' || user.perfil_corporativo === 'EJECUTIVO_B2B_STORE');

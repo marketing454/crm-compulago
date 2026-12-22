@@ -14,7 +14,7 @@ export interface ModuleSubItem {
 }
 
 export interface ModuleGroup {
-  key: 'dashboard' | 'cuentas' | 'oportunidades' | 'informes' | 'calendario' | 'plp' | 'usuarios' | 'permisos' | 'configuracion';
+  key: 'dashboard' | 'metas' | 'cuentas' | 'oportunidades' | 'informes' | 'calendario' | 'plp' | 'usuarios' | 'permisos' | 'configuracion';
   label: string;
   icon: string;
   href: string;
@@ -30,6 +30,13 @@ export const moduleGroups: ModuleGroup[] = [
     icon: 'LayoutDashboard',
     href: '/dashboard',
     description: 'Resumen de la actividad comercial.',
+  },
+  {
+    key: 'metas',
+    label: 'Metas comerciales',
+    icon: 'Goal',
+    href: '/metas-comerciales',
+    description: 'Metas del equipo y de los ejecutivos corporativos.',
   },
   {
     key: 'cuentas',

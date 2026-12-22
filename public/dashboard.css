@@ -411,10 +411,22 @@
   border-radius: 50%;
   background: var(--co-dot, var(--co-accent));
 }
-.co-dot-abiertas { --co-dot: #4082ad; }
-.co-dot-ganadas { --co-dot: #149475; }
-.co-dot-abandonadas { --co-dot: #cf8e32; }
-.co-dot-perdidas { --co-dot: #cb5b61; }
+.co-dot-es { --co-dot: #62768d; }
+.co-dot-poc { --co-dot: #8d56aa; }
+.co-dot-co { --co-dot: #326dc1; }
+.co-dot-pf { --co-dot: #a86a0d; }
+.co-dot-f { --co-dot: #008269; }
+.co-dot-perdida { --co-dot: #ac3f51; }
+.co-goals-link {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--co-mint);
+  font-size: 13px;
+  font-weight: 650;
+}
+.co-goals-link:hover { color: white; text-decoration: underline; }
+.co-goals-link .icon { width: 16px; height: 16px; }
 
 .co-priority-heading { justify-content: start; flex-wrap: wrap; }
 .co-priority-heading > .co-action { margin-inline-start: auto; }
@@ -572,7 +584,7 @@
 
 .co-stages {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: clamp(16px, 2.5vw, 38px);
 }
 .co-stage {
@@ -599,7 +611,7 @@
 .co-stage > div b { color: var(--co-accent); font-size: 15px; overflow-wrap: anywhere; }
 .co-stage > strong { font-size: clamp(17px, 1.75vw, 26px); line-height: 1.15; }
 .co-stage .co-bar { height: 5px; background: #dbe7e2; }
-.co-stage:not(:last-child):not(:nth-child(5n))::after {
+.co-stage:not(:last-child)::after {
   content: '';
   position: absolute;
   top: 50%;

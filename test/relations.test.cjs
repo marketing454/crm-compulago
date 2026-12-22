@@ -210,7 +210,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   const { accountPipeline, comingSoonPage } = require('../dist/portal/portal.views');
   assert.deepEqual(
     moduleGroups.map((g) => g.label),
-    ['Dashboard', 'Cuentas', 'Oportunidades', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil', 'Configuración'],
+    ['Dashboard', 'Metas comerciales', 'Cuentas', 'Oportunidades', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil', 'Configuración'],
   );
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin', pendientes: 0 };
   const cuentasHtml = authenticatedPage('Cuentas', admin, 'tok', '<p>ok</p>', '/portal/clientes');
@@ -219,7 +219,7 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   const nav = cuentasHtml.match(/<nav class="crm-navigation"[^>]*>([\s\S]+?)<\/nav>/)[1];
   assert.deepEqual(
     [...nav.matchAll(/<a [^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
-    ['Dashboard', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil'],
+    ['Dashboard', 'Metas comerciales', 'Cuentas', 'Estado (Pipeline)', 'Oportunidades', 'Forecast (Pipeline)', 'Calendario', 'Informes', 'PLP', 'Usuarios', 'Permisos por perfil'],
   );
   assert.match(nav, /data-tip="Cuentas" aria-current="page"/);
   assert.match(nav, /aria-expanded="true" aria-controls="sidebar-cuentas"/);
