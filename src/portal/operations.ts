@@ -42,6 +42,19 @@ export async function operate(
     ensure((optional || value) && value.length <= max);
     return value;
   }
+  function estimatedClosingDate(previous = '') {
+    ensure(form.fecha_cierre == null || typeof form.fecha_cierre === 'string', 'Ingresa una fecha estimada de cierre válida.');
+    const value = field('fecha_cierre', 10, true);
+    const today = opportunityToday();
+    if (!value) {
+      const preserve = form.quitar_fecha_cierre !== 'on' &&
+        (!Object.hasOwn(form, 'fecha_cierre') || previous < today);
+      return preserve && validOpportunityDate(previous) ? previous : null;
+    }
+    ensure(validOpportunityDate(value), 'Ingresa una fecha estimada de cierre válida.');
+    ensure(value >= today || value === previous, 'La fecha estimada de cierre debe ser hoy o posterior.');
+    return value;
+  }
   async function one(sql: string, args: (number | string)[] = []) {
     const [rows] = await db.execute<RowDataPacket[]>(sql, args);
     ensure(rows.length, 'El registro ya no está disponible o no tienes acceso.');
@@ -134,9 +147,7 @@ export async function operate(
       const selectedLines = opportunitySolutions.filter((_, idx) => form['linea_' + idx] === 'on');
       ensure(selectedLines.length > 0, 'Selecciona al menos una línea de solución.');
       const description = field('descripcion', 8000);
-      const closeDate = field('fecha_cierre', 10);
-      ensure(validOpportunityDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
-      ensure(closeDate >= opportunityToday(), 'La fecha estimada de cierre debe ser hoy o posterior.');
+      const closeDate = estimatedClosingDate();
       const storeName = field('tienda', 120);
       const advisorName = field('asesor_nombre', 150);
       ensure(allCompulagoStores.includes(storeName), 'Selecciona una tienda válida.');
@@ -180,11 +191,7 @@ export async function operate(
       ensure(selected.length || otherLines.length, 'Selecciona al menos una solución.');
       const solutions = [...selected, ...otherLines].join(', ');
       ensure(solutions.length <= 500, 'La lista de soluciones supera la longitud permitida.');
-      const today = opportunityToday();
-      const previousClosing = String(existing?.fecha_cierre ?? '');
-      const closeDate = field('fecha_cierre', 10, true) || (previousClosing < today ? previousClosing : '');
-      ensure(validOpportunityDate(closeDate), 'Ingresa una fecha estimada de cierre válida.');
-      ensure(closeDate >= today || closeDate === previousClosing, 'La fecha estimada de cierre debe ser hoy o posterior.');
+      const closeDate = estimatedClosingDate(String(existing?.fecha_cierre ?? ''));
       const estimatedValue = parseOpportunityAmount(field('valor_estimado', 20, true));
       ensure(estimatedValue !== undefined, 'Ingresa un valor en pesos con hasta dos decimales. Ej. 15.000.000,50.');
       const invoiceDate = field('fecha_facturacion', 10, true);

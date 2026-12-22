@@ -6,7 +6,7 @@ import { canCreateCommercialAccount, canEditCommercialOpportunity, canManageComm
 import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
-import { canonicalOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions, selectedOpportunitySolutions } from './opportunities';
+import { canonicalOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions, selectedOpportunitySolutions, validOpportunityDate } from './opportunities';
 import {
   accountStatuses,
   companyTypes,
@@ -258,7 +258,7 @@ function storeSelect(selected = '', required = false) {
 }
 
 export function publicOpportunityPage(token: string, sent = false, error = '') {
-  const defaultDate = opportunityToday();
+  const today = opportunityToday();
   const fields =
     hidden(token) +
     `<div class="advisor-band"><div class="band-head">${icon('Headset')}<div><b>Identificación del asesor</b><small>Selecciona primero tu tienda Compulago y luego escribe tu nombre</small></div></div><div class="form-grid">` +
@@ -283,7 +283,7 @@ export function publicOpportunityPage(token: string, sent = false, error = '') {
       .join('')}</div></fieldset>` +
     `<div class="opp-bottom"><label>Descripción de la oportunidad<textarea name="descripcion" required maxlength="8000" placeholder="Detalla el requerimiento, cantidades, marcas, presupuesto estimado o contexto de la oportunidad..."></textarea></label>` +
     `<div class="opp-side">` +
-    input('Fecha estimada de cierre', 'fecha_cierre', defaultDate, 'date', `required min="${defaultDate}" data-min-today`) +
+    input('Fecha estimada de cierre (opcional)', 'fecha_cierre', '', 'date', `min="${today}" data-min-today`) +
     `<div class="opp-hint">${icon('ShieldCheck')}<span>El equipo GAP recibirá este reporte con trazabilidad inmediata para brindarte acompañamiento comercial.</span></div>` +
     `</div></div>` +
     `<div class="public-submit"><button class="btn-modern" name="action" value="reportar"><span>Enviar reporte de oportunidad</span>${icon('ArrowRight')}</button></div>`;
@@ -318,7 +318,7 @@ function opportunityFields(
   const values = attempt?.data ?? op;
   const today = opportunityToday();
   const savedClosing = typeof op?.fecha_cierre === 'string' ? op.fecha_cierre : '';
-  const historicalClosing = savedClosing !== '' && savedClosing < today;
+  const historicalClosing = validOpportunityDate(savedClosing) && savedClosing < today;
   const closingDate = attempt ? values?.fecha_cierre : historicalClosing ? '' : savedClosing;
   const status = String(values?.estado ?? 'ES');
   const stages = Object.keys(opportunityWorkflow);
@@ -347,9 +347,10 @@ function opportunityFields(
       controls(
         input('Valor (COP)', 'valor_estimado', formatOpportunityAmount(String(values?.valor_estimado ?? '0')), 'text',
           `required inputmode="decimal" maxlength="20" pattern="${opportunityAmountPattern}" placeholder="Ej. 15.000.000,50" title="Usa puntos para los miles y hasta dos decimales." data-cop-amount`) +
-        `<div class="opportunity-closing-field">${input('Fecha estimada de cierre', 'fecha_cierre', closingDate, 'date',
-          `min="${today}" data-min-today${historicalClosing ? ' aria-describedby="opportunity-saved-closing"' : ' required'}`)}
-          ${historicalClosing ? `<small id="opportunity-saved-closing">Cierre registrado el ${e(savedClosing.split('-').reverse().join('/'))}</small>` : ''}
+        `<div class="opportunity-closing-field">${input('Fecha estimada de cierre (opcional)', 'fecha_cierre', closingDate, 'date',
+          `min="${today}" data-min-today${historicalClosing ? ' aria-describedby="opportunity-saved-closing"' : ''}`)}
+          ${historicalClosing ? `<small id="opportunity-saved-closing">Cierre registrado el ${e(savedClosing.split('-').reverse().join('/'))}</small>
+            ${labeledCheckbox('Quitar fecha registrada', 'name="quitar_fecha_cierre"', values?.quitar_fecha_cierre === 'on')}` : ''}
         </div>`,
       ) +
       `<label class="opportunity-description">Descripción<textarea name="descripcion" required maxlength="8000">${e(values?.descripcion)}</textarea></label>`,

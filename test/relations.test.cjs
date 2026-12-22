@@ -384,8 +384,13 @@ test('Oportunidades muestra las columnas OPT, el formulario y las acciones del r
   for (const html of [formHtml, pipelineOpportunityDialog('tok')]) {
     assert.deepEqual([...html.matchAll(/class="line-chip task-checkbox-label"><span class="task-checkbox"><input type="checkbox" name="solucion_\d+" value="([^"]+)"/g)]
       .map(([, value]) => value), solutions);
+    assert.match(html, /Fecha estimada de cierre \(opcional\)/);
+    assert.match(html, /name="fecha_cierre" value="" min="[0-9-]+" data-min-today>/);
+    assert.doesNotMatch(html, /name="fecha_cierre"[^>]*required/);
   }
-  assert.equal([...publicOpportunityPage('tok').matchAll(/name="linea_\d+"/g)].length, solutions.length);
+  const publicReport = publicOpportunityPage('tok');
+  assert.equal([...publicReport.matchAll(/name="linea_\d+"/g)].length, solutions.length);
+  assert.match(publicReport, /name="fecha_cierre" value="" min="[0-9-]+" data-min-today>/);
 });
 
 test('editar una oportunidad marca las líneas históricas equivalentes y conserva las demás', async () => {

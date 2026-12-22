@@ -97,6 +97,10 @@ export class PortalStore implements OnApplicationShutdown {
 
   async readiness(withSessions: boolean) {
     await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    const [optionalClosing] = await this.query(
+      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='fecha_cierre' AND IS_NULLABLE='YES'",
+    );
+    if (!optionalClosing) throw new Error('Aplica cierre-opcional-oportunidades.sql para permitir oportunidades sin fecha de cierre.');
     await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
     await this.query('SELECT destinatario_id,monto FROM crm_metas_comerciales LIMIT 0');
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');

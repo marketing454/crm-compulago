@@ -38,7 +38,7 @@ test('mover una cuenta a Forecast exige crear una oportunidad vinculada y evita 
     if (sql.startsWith('UPDATE usuarios SET tipo_cuenta')) [current] = params;
     return [{ insertId: 71 }];
   } });
-  const form = { ...opportunityForm, id: '99', cliente_id: '99', estado: 'FORECAST', estado_oportunidad: 'POC', solucion_9: 'OTROS' };
+  const form = { ...opportunityForm, id: '99', cliente_id: '99', estado: 'FORECAST', estado_oportunidad: 'ES', solucion_9: 'OTROS', fecha_cierre: '' };
   const move = (from, data, id = 30) => store.moveAccountStatus(user, id, from, 'FORECAST', '127.0.0.1', data);
   for (const origin of ['NUEVO', 'APERTURA', 'REACTIVACIÓN', 'RECORDACIÓN', 'SEGUIMIENTO', '']) {
     current = origin;
@@ -54,11 +54,42 @@ test('mover una cuenta a Forecast exige crear una oportunidad vinculada y evita 
     assert.match(writes[0].sql, /^INSERT INTO oportunidades/);
     assert.equal(writes[0].params[0], 30);
     assert.equal(writes[0].params[3], 'COMPUTO, OTROS');
-    assert.equal(writes[0].params[7], 'POC');
+    assert.equal(writes[0].params[6], null);
+    assert.equal(writes[0].params[7], 'ES');
     assert.deepEqual(writes[2].params, ['FORECAST', 30]);
     assert.equal(await move(origin, form), 'conflict');
     assert.equal(writes.length, 4);
   }
+});
+
+test('las oportunidades admiten una fecha de cierre ausente y validan solo las fechas nuevas', async () => {
+  const user = profile('EJECUTIVO_CORP');
+  let storedClosing = '2020-01-01';
+  const writes = [];
+  const db = { execute: async (sql, args) => {
+    if (sql.startsWith('SELECT id,agente_id,cuenta_creada_por')) return [[{ nombre: 'Cuenta', cuenta_creada_por: user.id }]];
+    if (sql.startsWith('SELECT asesor_id,creada_por,estado')) return [[{
+      asesor_id: user.id, creada_por: user.id, estado: 'ES', fecha_cierre: storedClosing,
+    }]];
+    if (sql.startsWith('INSERT INTO oportunidades') || sql.startsWith('UPDATE oportunidades')) writes.push(args);
+    return [{ insertId: 45 }];
+  } };
+  const save = (values) => operate(db, user, 'oportunidades', { ...opportunityForm, ...values }, '127.0.0.1');
+  await save({ fecha_cierre: undefined });
+  assert.equal(writes.at(-1)[6], null);
+  await save({ fecha_cierre: opportunityToday() });
+  assert.equal(writes.at(-1)[6], opportunityToday());
+  const count = writes.length;
+  await assert.rejects(save({ fecha_cierre: '2027-02-29' }), /fecha estimada de cierre válida/);
+  await assert.rejects(save({ fecha_cierre: '2020-01-01' }), /hoy o posterior/);
+  assert.equal(writes.length, count);
+  await save({ id: '45', fecha_cierre: '' });
+  assert.equal(writes.at(-1)[6], storedClosing);
+  await save({ id: '45', fecha_cierre: '', quitar_fecha_cierre: 'on' });
+  assert.equal(writes.at(-1)[6], null);
+  storedClosing = '2099-12-31';
+  await save({ id: '45', fecha_cierre: '' });
+  assert.equal(writes.at(-1)[6], null);
 });
 
 test('las oportunidades aceptan líneas del nuevo catálogo y de formularios ya abiertos', () => {

@@ -504,7 +504,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${pipelineCardField('nit', 'ID / NIT', row.nit)}
           ${pipelineCardField('solutions', 'Soluciones', row.lineas_solucion)}
           ${row.fuente_cuenta ? pipelineCardField('source', 'Fuente de la cuenta', row.fuente_cuenta) : row.tienda ? pipelineCardField('store', 'Tienda', row.tienda) : ''}
-          ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre))}
+          ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre) || 'Sin fecha')}
           ${pipelineCardField('probability', 'Probabilidad', probability ? probability.label + ' · ' + probability.days + (probability.days === 1 ? ' día' : ' días') : '')}
           ${pipelineCardField('order', 'Orden de compra', row.orden_compra, !row.orden_compra)}
           ${pipelineCardField('invoice', 'Factura', row.numero_factura, !row.numero_factura)}
@@ -798,7 +798,7 @@ export function commercialDashboard(
       <thead><tr><th scope="col">Cuenta / solución</th><th scope="col">Valor estimado</th><th scope="col">Cierre previsto</th><th scope="col">Acción</th></tr></thead>
       <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
         <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
-        <td>${money(amount(item))}</td><td>${item.closeDate ? `<time datetime="${item.closeDate}">${date(item.closeDate)}</time>` : 'Sin fecha'}<small${item.days !== null && item.days < 0 ? ' class="co-overdue"' : ''}>${item.days === null ? 'Define un cierre' : item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small></td>
+        <td>${money(amount(item))}</td><td>${item.days === null ? 'Sin fecha' : `<time datetime="${item.closeDate}">${date(item.closeDate)}</time><small${item.days < 0 ? ' class="co-overdue"' : ''}>${item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small>`}</td>
         <td>${canOpenOpportunity && canEditCommercialOpportunity(user, item.asesor_id, item.creada_por, item.tienda) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
       </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
       <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
