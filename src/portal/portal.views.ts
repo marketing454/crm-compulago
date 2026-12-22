@@ -1,7 +1,7 @@
 import { commercialPriorities } from './commercial-priorities';
 import { icons } from 'lucide';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canEditCommercialRecord, canViewCommercialTeam, corporateProfiles, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCommercialExecutive, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
 import { User, Ticket, Benefit, PortalStore } from './portal.store';
 import {
   accountStatuses,
@@ -240,10 +240,8 @@ export function authenticatedPage(
       ? contextLink('/portal/oportunidades?nuevo=1', 'Nueva oportunidad', 'Target') +
         contextLink('/tickets/plantillas', 'Respuestas rápidas', 'ContactRound')
       : '') +
-    (admin
-      ? contextLink('/portal/clientes?nuevo=1', 'Crear cuenta', 'Building2') +
-        contextLink('/portal/usuarios?nuevo=1', 'Crear usuario', 'UserPlus')
-      : '') +
+    (canCreateCommercialAccount(user) ? contextLink('/portal/clientes?nuevo=1', 'Crear cuenta', 'Building2') : '') +
+    (admin ? contextLink('/portal/usuarios?nuevo=1', 'Crear usuario', 'UserPlus') : '') +
     (plpActive ? plpLinks : ticketsLink +
       (user.rol === 'SOPORTE' ? contextLink('/portal/registros', 'Solicitudes de acceso', 'UserPlus') : ''));
   return page(
@@ -347,6 +345,8 @@ function pipelineBoard({
 }
 
 export function accountPipeline(accounts: Record<string, unknown>[], canMove = false, token = '', user?: User) {
+  const canCreate = user ? canCreateCommercialAccount(user) : canMove;
+  const canUseTeamAccounts = user && canViewCommercialTeam(user);
   const byStatus = new Map(accountStatuses.map((status) => [status, [] as Record<string, unknown>[]]));
   const unclassified: Record<string, unknown>[] = [];
   for (const account of accounts) {
@@ -377,7 +377,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
       const name = String(row.Cuenta || row.Empresa);
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const segment = segmentLabels[String(row.Segmento)] ?? row.Segmento;
-      const manage = !user || canEditCommercialRecord(user, row._agente);
+      const manage = !user || canEditCommercialRecord(user, row._agente, row._autor);
       const move = canMove ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
         Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta', 'Cambiar etapa') : '';
       return `<li class="pipeline-card" data-account-card
@@ -406,7 +406,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
           ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
           ${pipelineQuickLink('/portal/oportunidades?cliente=' + id, 'Ver oportunidades', 'Target')}
           ${manage ? pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket') : ''}
-          ${manage ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
+          ${manage || canUseTeamAccounts ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
             data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>` : ''}
         </div>
       </li>`;
@@ -419,7 +419,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canMove = f
   return pipelineBoard({
     editable: canMove, title: 'Estado de cuentas', count: accounts.length, stages: stages.length, columns,
     list: '/portal/clientes',
-    primaryAction: canMove ? `<button type="button" class="pipeline-tool pipeline-create-account" data-open-quick-account
+    primaryAction: canCreate ? `<button type="button" class="pipeline-tool pipeline-create-account" data-open-quick-account
       aria-haspopup="dialog" aria-controls="quick-account">${icon('Plus')}Crear cuenta</button>` : '',
     stageOptions: stages.map(([status]) => {
       const known = byStatus.has(status);
@@ -461,7 +461,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const initials = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
       const probability = opportunityProbability(row.dias);
       const amount = Number(row.valor_estimado || 0);
-      const editable = canEditCommercialRecord(user, row.asesor_id);
+      const editable = canEditCommercialRecord(user, row.asesor_id, row.creada_por);
       return `<li class="pipeline-card" data-account-card${editable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
@@ -559,6 +559,9 @@ export function commercialDashboard(
   };
   const { filters, opportunities, accounts, executives } = data;
   const teamAccess = canViewCommercialTeam(user);
+  const personal = isCommercialExecutive(user);
+  const accountOwner = commercialAccountOwnerColumn(user);
+  const opportunityOwner = commercialOpportunityOwnerColumn(user);
   const href = '/dashboard';
   const amount = (row: Record<string, unknown>) => Number(row.valor_estimado || 0);
   const sum = (rows: Record<string, unknown>[]) => rows.reduce((total, row) => total + amount(row), 0);
@@ -642,7 +645,7 @@ export function commercialDashboard(
     const name = e(row.razon_social || 'Sin cuenta asociada');
     const account = row.cliente_id ? `<a href="/clientes/${Number(row.cliente_id)}">${name}</a>` : name;
     const status = e(opportunityStateLabel(String(row.estado)));
-    const stage = canEditCommercialRecord(user, row.asesor_id) ? `<a href="/portal/oportunidades?editar=${Number(row.id)}">${status}</a>` : status;
+    const stage = canEditCommercialRecord(user, row.asesor_id, row.creada_por) ? `<a href="/portal/oportunidades?editar=${Number(row.id)}">${status}</a>` : status;
     return `<tr data-commercial-row data-probability="${e(probabilityCode)}"><td>${account}</td><td>${e(segmentLabels[String(row.categoria)] ?? (row.categoria || '—'))}</td><td>${e(row.lineas_solucion || '—')}</td><td>${e(row.fecha_creacion || '—')}</td><td>${stage}</td><td>${money(amount(row))}</td><td><span class="opportunity-probability probability-${e(probabilityCode.toLowerCase())}">${e(probability?.label ?? (probabilityCode || '—'))}</span></td></tr>`;
   }).join('');
   const pipeline = `<article class="co-card">
@@ -659,7 +662,8 @@ export function commercialDashboard(
   const scopedExecutives = executives.filter((executive) => !filters.ejecutivo || Number(executive.id) === filters.ejecutivo);
   const assigned = new Set(scopedExecutives.map((executive) => Number(executive.id)));
   const ownerKey = (id: unknown) => assigned.has(Number(id)) ? Number(id) : 0;
-  const hasUnassigned = accounts.some((row) => !ownerKey(row.agente_id)) || opportunities.some((row) => !ownerKey(row.asesor_id));
+  const hasUnassigned = accounts.some((row) => !ownerKey(row[accountOwner])) ||
+    opportunities.some((row) => !ownerKey(row[opportunityOwner]));
   const quota = 130_000_000;
   const quotaOwners = scopedExecutives.filter((executive) => executive.rol === 'SOPORTE').length;
   const target = quotaOwners * quota;
@@ -711,7 +715,7 @@ export function commercialDashboard(
       <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
         <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
         <td>${money(amount(item))}</td><td>${item.closeDate ? `<time datetime="${item.closeDate}">${date(item.closeDate)}</time>` : 'Sin fecha'}<small${item.days !== null && item.days < 0 ? ' class="co-overdue"' : ''}>${item.days === null ? 'Define un cierre' : item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small></td>
-        <td>${canEditCommercialRecord(user, item.asesor_id) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
+        <td>${canEditCommercialRecord(user, item.asesor_id, item.creada_por) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
       </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
       <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
     </div>`).join('')}
@@ -738,14 +742,14 @@ export function commercialDashboard(
 
   const team = [...scopedExecutives, ...(hasUnassigned ? [{ id: 0, nombre: 'Sin asignar', rol: '' }] : [])].map((executive) => {
     const id = Number(executive.id);
-    const portfolio = accounts.filter((row) => ownerKey(row.agente_id) === id);
-    const assignedActive = active.filter((row) => ownerKey(row.asesor_id) === id);
+    const portfolio = accounts.filter((row) => ownerKey(row[accountOwner]) === id);
+    const assignedActive = active.filter((row) => ownerKey(row[opportunityOwner]) === id);
     const impactedAccounts = portfolio.filter(impacted).length;
     return {
       id, name: String(executive.nombre), accounts: portfolio.length, impacted: impactedAccounts,
       conversion: percentage(portfolio.filter(reachedForecast).length, impactedAccounts),
       activeCount: assignedActive.length, value: sum(assignedActive),
-      won: sum(won.filter((row) => ownerKey(row.asesor_id) === id)),
+      won: sum(won.filter((row) => ownerKey(row[opportunityOwner]) === id)),
       target: executive.rol === 'SOPORTE' ? quota : 0,
     };
   });
@@ -754,8 +758,8 @@ export function commercialDashboard(
     <td>${row.accounts}</td><td>${row.impacted}</td><td>${percentage(row.impacted, row.accounts)}</td><td>${row.conversion}</td><td>${row.activeCount}</td><td>${money(row.value)}</td><td>${row.target ? money(row.target) : '—'}</td><td>${row.target ? ratio(row.value / row.target) : '—'}</td><td>${money(row.won)}</td></tr>`,
   ).join('');
   const performance = `<article class="co-card" id="equipo" aria-labelledby="executive-title">
-    <header class="co-card-heading"><h2 id="executive-title">Desempeño por ejecutivo</h2><small>${countLabel(scopedExecutives.length, 'ejecutivo', 'ejecutivos')}</small></header>
-    <div class="co-table-wrap" tabindex="0" role="region" aria-label="Desempeño por ejecutivo"><table class="co-table co-team-table">
+    <header class="co-card-heading"><h2 id="executive-title">${personal ? 'Mi desempeño' : 'Desempeño por ejecutivo'}</h2>${personal ? '' : `<small>${countLabel(scopedExecutives.length, 'ejecutivo', 'ejecutivos')}</small>`}</header>
+    <div class="co-table-wrap" tabindex="0" role="region" aria-labelledby="executive-title"><table class="co-table co-team-table">
       <thead><tr>${['Ejecutivo', 'Cuentas', 'Impactadas', '% impacto', '% a forecast', 'Forecast', 'Forecast activo', 'Meta', 'Cobertura', 'Ganado'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${executiveRows || '<tr><td colspan="10" class="co-priority-empty">No hay ejecutivos para mostrar.</td></tr>'}</tbody>
       <tfoot><tr><th scope="row">Total</th><td>${accounts.length}</td><td>${impactedCount}</td><td>${percentage(impactedCount, accounts.length)}</td><td>${percentage(reachedCount, impactedCount)}</td><td>${active.length}</td><td>${money(forecastValue)}</td><td>${money(target)}</td><td>${target ? ratio(coverage) : '—'}</td><td>${money(wonValue)}</td></tr></tfoot>
@@ -819,7 +823,7 @@ export function commercialDashboard(
   return `<div class="commercial-overview" data-commercial-board>
     ${filtersHeader}
     <nav class="co-navigation" data-commercial-sections aria-label="Secciones del tablero">
-      <div><a href="#panorama" aria-current="location">${icon('ChartNoAxesCombined')}Panorama</a><a href="#prioridades">Siguiente acción</a><a href="#pipeline">Pipeline</a><a href="#equipo">Equipo</a><a href="#etapas">Desglose por etapa</a></div>
+      <div><a href="#panorama" aria-current="location">${icon('ChartNoAxesCombined')}Panorama</a><a href="#prioridades">Siguiente acción</a><a href="#pipeline">Pipeline</a><a href="#equipo">${personal ? 'Mi desempeño' : 'Equipo'}</a><a href="#etapas">Desglose por etapa</a></div>
       <small>Valores en pesos colombianos (COP)</small>
     </nav>
     ${overview}${priorities}
@@ -1005,7 +1009,7 @@ export function ticketList(
 }
 export function customerLink(user: User, t: Ticket) {
   const allowed =
-    user.rol === 'ADMIN' || (user.rol === 'SOPORTE' ? t.asesor === user.id : t.usuario_id === user.id);
+    user.rol === 'CLIENTE' ? t.usuario_id === user.id : canEditCommercialRecord(user, t.asesor, t.cuenta_creada_por);
   return allowed ? `<a href="/clientes/${Number(t.usuario_id)}">${e(t.cliente)}</a>` : e(t.cliente);
 }
 
@@ -1062,7 +1066,7 @@ export function customerPage(
 ) {
   const admin = user.rol === 'ADMIN',
     staff = admin || user.rol === 'SOPORTE';
-  const manage = canEditCommercialRecord(user, c.agente_id);
+  const manage = canEditCommercialRecord(user, c.agente_id, c.cuenta_creada_por);
   const plpActive = !isPlpHibernating();
   const cases = '/tickets?cliente=' + c.id;
   const agent =

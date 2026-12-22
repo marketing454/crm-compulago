@@ -5,6 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Ticket, User } from './portal.store';
 import { categories, states, isClosed } from './sections';
 import { OperationError } from './operations';
+import { isCommercialExecutive } from './corporate-profiles';
 
 export const targets = ['Técnico', 'Garantía', 'Fábrica'];
 export const maxFile = 5 * 1024 * 1024;
@@ -55,8 +56,12 @@ export async function ticketInput(request: FastifyRequest) {
 
 export function ticketScope(user: User) {
   if (user.rol === 'ADMIN') return { where: '1=1', args: [] };
-  if (user.rol === 'SOPORTE')
-    return { where: '(t.soporte_id=? OR c.agente_id=? OR t.soporte_id IS NULL)', args: [user.id, user.id] };
+  if (user.rol === 'SOPORTE') {
+    const where = '(t.soporte_id=? OR c.agente_id=? OR t.soporte_id IS NULL)';
+    return isCommercialExecutive(user)
+      ? { where: where + ' AND c.cuenta_creada_por=?', args: [user.id, user.id, user.id] }
+      : { where, args: [user.id, user.id] };
+  }
   return { where: 't.usuario_id=?', args: [user.id] };
 }
 export function evidence(ticket: Ticket): string[] {
@@ -148,11 +153,13 @@ export async function updateTicket(
     if (staff) {
       clientId = Number(text('cliente'));
       requireInput(Number.isSafeInteger(clientId) && clientId > 0, 'Selecciona un cliente.');
+      const executive = isCommercialExecutive(user);
       const client = await get(
         "SELECT c.id,c.agente_id,a.departamento_id FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id AND a.rol='SOPORTE' WHERE c.id=? AND c.rol='CLIENTE'" +
           (admin ? '' : ' AND c.agente_id=?') +
+          (executive ? ' AND c.cuenta_creada_por=?' : '') +
           ' FOR UPDATE',
-        admin ? [clientId] : [clientId, user.id],
+        [clientId, ...(admin ? [] : [user.id]), ...(executive ? [user.id] : [])],
       );
       supportId = client.agente_id ?? (admin ? null : user.id);
       deptId = client.departamento_id ?? null;

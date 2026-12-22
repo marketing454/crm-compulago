@@ -386,7 +386,7 @@ test('el alta rápida de Oportunidades y del embudo comparten los campos del for
   const store = { query: async () => [] };
   const opportunityHtml = await modulePage(store, admin, 'oportunidades', 'Oportunidades', [], 'tok', { nuevo: '1' });
   const accountHtml = await modulePage(store, admin, 'clientes', 'Cuentas', [], 'tok', { nuevo: '1' });
-  const pipelineHtml = accountPipeline([], true, 'tok', admin) + await pipelineAccountDialogs(store, 'tok');
+  const pipelineHtml = accountPipeline([], true, 'tok', admin) + await pipelineAccountDialogs(store, 'tok', admin);
   const [pipelineDialog] = pipelineHtml.match(/<dialog id="quick-account"[\s\S]*?<\/dialog>/);
   assert.match(pipelineHtml, /class="pipeline-tool pipeline-create-account" data-open-quick-account\s+aria-haspopup="dialog" aria-controls="quick-account">[\s\S]*?Crear cuenta<\/button>/);
   assert.match(pipelineDialog, /action="\/portal\/clientes\/alta-rapida"/);

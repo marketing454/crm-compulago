@@ -1,6 +1,6 @@
 import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canViewCommercialTeam } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive } from './corporate-profiles';
 import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
 export interface ModuleSubItem {
@@ -242,7 +242,7 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_cor
   const params: (number | string)[] = [];
   const advisor = canViewCommercialTeam(user) ? filter.agente : user.id;
   for (const [column, value] of [
-    ['o.asesor_id=?', advisor],
+    ['o.' + commercialOpportunityOwnerColumn(user) + '=?', advisor],
     ['o.cliente_id=?', filter.cliente],
     ['o.estado=?', filter.estado],
     [opportunityCreatedDay + '>=?', filter.desde],
@@ -266,6 +266,16 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_cor
   return { where: where.length ? 'WHERE ' + where.join(' AND ') : '', params };
 }
 
+export function commercialOpportunityAccount(user: Pick<User, 'rol' | 'perfil_corporativo'>) {
+  const personal = isCommercialExecutive(user);
+  return {
+    join: 'LEFT JOIN usuarios c ON c.id=o.cliente_id' + (personal ? ' AND c.cuenta_creada_por=o.creada_por' : ''),
+    name: personal ? "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,'Cuenta fuera de tu cartera')"
+      : "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social)",
+    nit: personal ? 'c.tax_id' : "COALESCE(c.tax_id,NULLIF(o.nit_cc,''))",
+  };
+}
+
 export function sections(user: User, filter: SectionFilter = {}) {
   const admin = user.rol === 'ADMIN';
   const support = user.rol === 'SOPORTE';
@@ -277,7 +287,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
     const where = ["rol='CLIENTE'"];
     const params: (number | string)[] = [];
     if (!team) {
-      where.push('agente_id=?');
+      where.push(commercialAccountOwnerColumn(user) + '=?');
       params.push(user.id);
     } else if (filter.agente) {
       where.push('agente_id=?');
@@ -315,17 +325,18 @@ export function sections(user: User, filter: SectionFilter = {}) {
       params,
     };
     const opportunityScope = opportunityListScope(user, filter);
+    const account = commercialOpportunityAccount(user);
     sections.oportunidades = {
       title: 'Oportunidades',
       icon: 'Target',
       sql:
-        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,${opportunityAge} _dias,o.id ID,
-          COALESCE(c.tax_id,NULLIF(o.nit_cc,'')) NIT,COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social) Cuenta,
+        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,o.creada_por _autor,${opportunityAge} _dias,o.id ID,
+          ${account.nit} NIT,${account.name} Cuenta,
           o.valor_estimado Valor,DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') \`Fecha de creación\`,
           o.estado Estado,o.lineas_solucion Soluciones,o.descripcion Descripción,o.fecha_cierre \`Fecha estimada de cierre\`,
           o.orden_compra \`Número de orden de compra\`,o.fecha_facturacion \`Fecha de facturación\`,o.numero_factura \`Número de factura\`,
           COALESCE(u.nombre,o.asesor_nombre) Asesor
-          FROM oportunidades o LEFT JOIN usuarios u ON u.id=o.asesor_id LEFT JOIN usuarios c ON c.id=o.cliente_id ` +
+          FROM oportunidades o LEFT JOIN usuarios u ON u.id=o.asesor_id ${account.join} ` +
         opportunityScope.where + ' ' +
         'ORDER BY o.id DESC',
       params: opportunityScope.params,
@@ -335,7 +346,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
     sections.registros = {
       title: 'Solicitudes de acceso',
       icon: 'UserPlus',
-      sql: "SELECT (SELECT u.id FROM usuarios u WHERE u.email=r.email AND u.rol='CLIENTE' AND u.agente_id=? LIMIT 1) _cliente,r.nombre_empresa Empresa,r.email Correo,r.rol_solicitado Perfil,r.estado Estado FROM solicitudes_registro r WHERE r.solicitante_id=? ORDER BY r.id DESC",
+      sql: `SELECT (SELECT u.id FROM usuarios u WHERE u.email=r.email AND u.rol='CLIENTE' AND u.${commercialAccountOwnerColumn(user)}=? LIMIT 1) _cliente,r.nombre_empresa Empresa,r.email Correo,r.rol_solicitado Perfil,r.estado Estado FROM solicitudes_registro r WHERE r.solicitante_id=? ORDER BY r.id DESC`,
       params: [user.id, user.id],
     };
   }

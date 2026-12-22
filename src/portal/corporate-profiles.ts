@@ -24,8 +24,26 @@ export function canViewCommercialTeam(user: StaffAccess) {
     (user.perfil_corporativo === 'JEFE' || user.perfil_corporativo === 'LIDER_CORPORATIVO'));
 }
 
-export function canEditCommercialRecord(user: StaffAccess & { id: number }, ownerId: unknown) {
-  return user.rol === 'ADMIN' || (user.rol === 'SOPORTE' && user.id === Number(ownerId));
+export function isCommercialExecutive(user: StaffAccess) {
+  return user.rol === 'SOPORTE' &&
+    (user.perfil_corporativo === 'EJECUTIVO_CORP' || user.perfil_corporativo === 'EJECUTIVO_B2B_STORE');
+}
+
+export function canCreateCommercialAccount(user: StaffAccess) {
+  return canViewCommercialTeam(user) || isCommercialExecutive(user);
+}
+
+export function commercialAccountOwnerColumn(user: StaffAccess) {
+  return isCommercialExecutive(user) ? 'cuenta_creada_por' : 'agente_id';
+}
+
+export function commercialOpportunityOwnerColumn(user: StaffAccess) {
+  return isCommercialExecutive(user) ? 'creada_por' : 'asesor_id';
+}
+
+export function canEditCommercialRecord(user: StaffAccess & { id: number }, ownerId: unknown, creatorId?: unknown) {
+  return user.rol === 'ADMIN' || (user.rol === 'SOPORTE' &&
+    user.id === Number(isCommercialExecutive(user) ? creatorId : ownerId));
 }
 
 export function staffProfileLabel(role: unknown, profile?: unknown) {

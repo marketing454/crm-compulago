@@ -26,7 +26,7 @@ import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
 import { crmEnv } from '../runtime-config';
-import { canViewCommercialTeam, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerColumn, isCommercialExecutive, superAdminApproval } from './corporate-profiles';
 import {
   authenticatedPage,
   accountPipeline,
@@ -424,7 +424,7 @@ class PortalController {
     const csrf = token(request);
     const [rows, dialogs] = await Promise.all([
       this.store.accountPipeline(user),
-      admin ? pipelineAccountDialogs(this.store, csrf) : '',
+      pipelineAccountDialogs(this.store, csrf, user),
     ]);
     return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + dialogs + pipelineOpportunityDialog(csrf));
   }
@@ -617,14 +617,16 @@ class PortalController {
     if (!user) return reply.redirect('/login', 302);
     const customer = await this.store.customer(user, Number(id), true);
     if (!customer) return reply.code(404).send();
+    const team = canViewCommercialTeam(user);
     const [benefits, tickets, contacts, opportunities] = await Promise.all([
       isPlpHibernating() ? [] : this.store.benefits(customer),
       this.store.tickets(user, undefined, customer.id),
       this.store.accountContacts(customer.id),
       user.rol !== 'CLIENTE'
         ? this.store.query(
-            'SELECT o.id,o.fecha_cierre,o.lineas_solucion,o.estado,u.nombre asesor FROM oportunidades o JOIN usuarios u ON u.id=o.asesor_id WHERE o.cliente_id=? ORDER BY o.id DESC LIMIT 5',
-            [customer.id],
+            'SELECT o.id,o.fecha_cierre,o.lineas_solucion,o.estado,u.nombre asesor FROM oportunidades o JOIN usuarios u ON u.id=o.asesor_id WHERE o.cliente_id=?' +
+              (team ? '' : ' AND o.' + commercialOpportunityOwnerColumn(user) + '=?') + ' ORDER BY o.id DESC LIMIT 5',
+            team ? [customer.id] : [customer.id, user.id],
           )
         : [],
     ]);
@@ -678,11 +680,13 @@ class PortalController {
     @Res() reply: FastifyReply,
   ) {
     const user = await this.currentUser(request);
-    if (user?.rol !== 'ADMIN' || !checkToken(request, form?.csrf)) return reply.code(403).send();
+    if (!user || !canCreateCommercialAccount(user) || !checkToken(request, form?.csrf)) return reply.code(403).send();
     reply.header('Cache-Control', 'private, no-store');
     const document = accountDocument(form?.tax_id, form?.tax_id_dv);
     if (!document) return reply.code(400).send({ message: invalidAccountDocumentFields });
-    return reply.send(await this.store.lookupAccountDocument(document.key));
+    const result = await this.store.lookupAccountDocument(user, document.key);
+    if (result.kind === 'restricted') return reply.code(409).send({ kind: 'restricted', message: duplicateAccountDocument });
+    return reply.send(result);
   }
 
   @Post('/portal/clientes/alta-rapida')
@@ -694,8 +698,8 @@ class PortalController {
   ) {
     const user = await this.currentUser(request);
     reply.header('Cache-Control', 'private, no-store');
-    if (user?.rol !== 'ADMIN' || !form || !checkToken(request, form.csrf)) {
-      return reply.code(403).send({ message: 'Se requiere una sesión de administración para crear la cuenta.' });
+    if (!user || !canCreateCommercialAccount(user) || !form || !checkToken(request, form.csrf)) {
+      return reply.code(403).send({ message: 'Se requiere una sesión autorizada para crear la cuenta.' });
     }
     const { tax_id, tax_id_dv, nombre_empresa, contacto_nombre, contacto_telefono, contacto_correo,
       tipo_cuenta, tipo_empresa, segmento_vertical, asignado } = form;
@@ -709,7 +713,7 @@ class PortalController {
       return reply.code(201).send({ id, name: String(nombre_empresa).trim(), nit: document.formatted });
     } catch (error) {
       if (isDuplicateAccountDocument(error)) {
-        const existing = await this.store.lookupAccountDocument(document.key);
+        const existing = await this.store.lookupAccountDocument(user, document.key);
         return reply.code(409).send({
           message: duplicateAccountDocument,
           ...(existing.kind === 'account' ? { account: existing } : {}),
@@ -1117,7 +1121,7 @@ class PortalController {
       if (!(error instanceof OperationError) && !documentConflict)
         console.error('Error al guardar', key, (error as { code?: string }).code);
       if (!key) return sendHtml(reply, publicRegistration(token(request), false, message), 400);
-      if (key === 'clientes' && user?.rol === 'ADMIN' && form.action === 'guardar' && !Number(form.id || 0)) {
+      if (key === 'clientes' && user && canCreateCommercialAccount(user) && form.action === 'guardar' && Number(form.id || 0) === 0) {
         const csrf = token(request);
         const query = { ...Object.fromEntries(new URLSearchParams(scope.param)), nuevo: '1' };
         const content = await modulePage(this.store, user, key, 'Cuentas', [], csrf, query, scope.param, {
@@ -1172,14 +1176,16 @@ class PortalController {
     if (!user) return reply.redirect('/login', 302);
     if (user.rol === 'CLIENTE' && !user.agente_id) return reply.code(403).send();
     const query = request.query as Record<string, string>;
+    const executive = isCommercialExecutive(user);
     const clients =
       user.rol === 'CLIENTE'
         ? []
         : await this.store.query(
             "SELECT id,nombre,email FROM usuarios WHERE rol='CLIENTE'" +
               (user.rol === 'ADMIN' ? '' : ' AND agente_id=?') +
+              (executive ? ' AND cuenta_creada_por=?' : '') +
               ' ORDER BY nombre',
-            user.rol === 'ADMIN' ? [] : [user.id],
+            user.rol === 'ADMIN' ? [] : executive ? [user.id, user.id] : [user.id],
           );
     return this.render(
       reply,

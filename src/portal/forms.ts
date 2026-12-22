@@ -2,7 +2,7 @@ import { accountDocument } from './accounts';
 import { escapeHtml as e, icon, labeledCheckbox, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
-import { canEditCommercialRecord, canViewCommercialTeam, corporateProfiles, isCorporateProfile, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, corporateProfiles, isCorporateProfile, superAdminApproval } from './corporate-profiles';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
 import { editableOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions } from './opportunities';
@@ -89,8 +89,10 @@ function accountDocumentInputs(person: Record<string, unknown> | undefined, requ
       'aria-label="Dígito de verificación" inputmode="numeric" maxlength="1" pattern="[0-9]" autocomplete="off"');
 }
 
-function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false) {
+function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false, fixedOwner?: string) {
   const section = editing ? 'account-edit' : 'account';
+  const owner = fixedOwner === undefined ? accountOwner(advisors, assigned)
+    : input('Propietario (Asesor)', 'asignado', fixedOwner, 'text', 'disabled');
   return createFormSection(section + '-identification', 'Datos de la cuenta', 'Building2',
     `<div class="account-create-grid account-create-identity">
       <div data-account-document>
@@ -110,16 +112,19 @@ function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?
     (editing ? `<label hidden data-edit-contact-role>Cargo del contacto<select name="contacto_cargo" disabled><option value="">Seleccionar</option>${contactRoles.map((role) => `<option>${e(role)}</option>`).join('')}</select></label>` : '') +
     '</div>',
   ) + createFormSection(section + '-classification', 'Clasificación', 'SlidersHorizontal',
-    `<div class="account-create-grid account-create-classification">${accountClassification(person, !editing)}${accountOwner(advisors, assigned)}</div>`,
+    `<div class="account-create-grid account-create-classification">${accountClassification(person, !editing)}${owner}</div>`,
   );
 }
 
-export async function pipelineAccountDialogs(store: PortalStore, token: string) {
-  const advisors = await store.query<AccountAdvisor>(accountAdvisors);
-  return quickAccountDialog(token, advisors, 'create') + quickAccountDialog(token, advisors, 'edit');
+export async function pipelineAccountDialogs(store: PortalStore, token: string, user: User) {
+  if (!canCreateCommercialAccount(user)) return '';
+  const admin = user.rol === 'ADMIN';
+  const advisors = admin ? await store.query<AccountAdvisor>(accountAdvisors) : [];
+  return quickAccountDialog(token, advisors, 'create', admin ? undefined : user.nombre) +
+    (admin ? quickAccountDialog(token, advisors, 'edit') : '');
 }
 
-function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'associate' | 'create' | 'edit' = 'associate') {
+function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'associate' | 'create' | 'edit' = 'associate', fixedOwner?: string) {
   const editing = mode === 'edit';
   const dialog = editing ? 'quick-account-edit' : 'quick-account';
   const title = editing ? 'Editar cuenta' : 'Crear cuenta';
@@ -131,7 +136,7 @@ function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'as
       ${editing ? '<input type="hidden" name="origen"><input type="hidden" name="contacto_id">' : ''}
       <div class="quick-account-body"${editing ? ' hidden' : ''}>
         <p class="account-create-error" data-quick-account-error role="alert" tabindex="-1" hidden></p>
-        ${accountCreationFields(advisors, 0, undefined, editing)}
+        ${accountCreationFields(advisors, 0, undefined, editing, fixedOwner)}
       </div>
       ${editing ? '<p class="quick-account-status" data-quick-edit-status role="status"></p>' : ''}
       <div class="account-create-actions">
@@ -333,7 +338,9 @@ export async function modulePage(
   const admin = user.rol === 'ADMIN',
     staff = admin || user.rol === 'SOPORTE';
   const plpActive = !isPlpHibernating();
-  const create = admin || (staff && ['registros', 'oportunidades'].includes(key)) ? creation[key] : '';
+  const canCreateAccount = canCreateCommercialAccount(user);
+  const create = admin || (staff && ['registros', 'oportunidades'].includes(key)) || (key === 'clientes' && canCreateAccount)
+    ? creation[key] : '';
   const prefix = scope ? scope + '&amp;' : '';
   const path = '/portal/' + key + (scope ? '?' + scope : '');
   const exportBtn =
@@ -400,7 +407,7 @@ export async function modulePage(
       if (key === 'aprobaciones' || row.Estado === 'PENDIENTE') items.push(modeLink('Pencil', 'Editar', id));
       items.push(deleteBtn(id, 'esta solicitud'));
     } else if (key === 'oportunidades' && staff) {
-      if (canEditCommercialRecord(user, row._agente)) {
+      if (canEditCommercialRecord(user, row._agente, row._autor)) {
         items.push(modeLink('Pencil', 'Editar oportunidad', id));
         items.push(deleteBtn(id, 'esta oportunidad'));
       }
@@ -417,7 +424,7 @@ export async function modulePage(
     row &&
     actions(row) &&
     ((key === 'clientes' && ((plpActive && query.ajuste) || admin)) ||
-      (key === 'oportunidades' && staff) ||
+      (key === 'oportunidades' && canEditCommercialRecord(user, row._agente, row._autor)) ||
       (key === 'registros' && admin && row.Estado === 'PENDIENTE') ||
       (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
   const adding = create && query.nuevo === '1' && !id;
@@ -508,7 +515,7 @@ export async function modulePage(
   }
   if (key === 'clientes' || key === 'agentes') {
     const customer = key === 'clientes';
-    const options = await store.query<AccountAdvisor>(
+    const options = !admin && customer ? [] : await store.query<AccountAdvisor>(
       customer
         ? accountAdvisors
         : 'SELECT id,nombre FROM departamentos ORDER BY nombre',
@@ -526,7 +533,8 @@ export async function modulePage(
     if (customer) {
       if (!id) {
         const error = attempt ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : '';
-        return form(create, error + accountCreationFields(options, assigned, person), submit('guardar', 'Crear cuenta'));
+        return form(create, error + accountCreationFields(options, assigned, person, false, admin ? undefined : user.nombre),
+          submit('guardar', 'Crear cuenta'));
       }
       const classification = accountClassification(person, false);
       const owner = accountOwner(options, assigned);
@@ -597,15 +605,16 @@ export async function modulePage(
             DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,
             DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,
             DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') creado,${opportunityAge} dias
-            FROM oportunidades o WHERE o.id=?${admin ? '' : ' AND o.asesor_id=?'}`,
+            FROM oportunidades o WHERE o.id=?${admin ? '' : ' AND o.' + commercialOpportunityOwnerColumn(user) + '=?'}`,
           admin ? [id] : [id, user.id],
         )
       : [];
     if (id && !op) return `${back}<p role="alert">La oportunidad ya no está disponible.</p>`;
+    const team = canViewCommercialTeam(user);
     const accounts = await store.query(
       "SELECT id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,tax_id FROM usuarios WHERE rol='CLIENTE'" +
-      (admin ? '' : ' AND agente_id=?') + ' ORDER BY nombre,id',
-      admin ? [] : [user.id],
+      (team ? '' : ' AND ' + commercialAccountOwnerColumn(user) + '=?') + ' ORDER BY nombre,id',
+      team ? [] : [user.id],
     );
     const accountId = Number(attempt ? attempt.data.cliente_id : op?.cliente_id ?? query.cliente);
     const picker = `<div class="opportunity-account-picker" data-opportunity-account>
@@ -620,7 +629,7 @@ export async function modulePage(
           <div class="account-picker-search">
             ${icon('Search')}<input id="opportunity-account-search" type="text" role="combobox" aria-autocomplete="list" aria-controls="opportunity-account-results" aria-expanded="false" autocomplete="off" maxlength="250" placeholder="Buscar por NIT o razón social" disabled><span class="px-chevron" aria-hidden="true"></span>
           </div>
-          ${admin ? `<button type="button" class="btn secondary" data-open-quick-account aria-label="Crear cuenta" title="Crear cuenta" aria-haspopup="dialog" aria-controls="quick-account">${icon('UserPlus')}</button>` : ''}
+          ${canCreateAccount ? `<button type="button" class="btn secondary" data-open-quick-account aria-label="Crear cuenta" title="Crear cuenta" aria-haspopup="dialog" aria-controls="quick-account">${icon('UserPlus')}</button>` : ''}
         </div>
         <div class="account-picker-menu px-menu" hidden>
           <ul role="listbox" id="opportunity-account-results" aria-label="Cuentas disponibles"></ul>
@@ -630,7 +639,9 @@ export async function modulePage(
       </div>
     </div>`;
     fields = opportunityFields(picker, id, op, attempt);
-    const modal = admin ? quickAccountDialog(token, await store.query<AccountAdvisor>(accountAdvisors)) : '';
+    const modal = canCreateAccount
+      ? quickAccountDialog(token, admin ? await store.query<AccountAdvisor>(accountAdvisors) : [], 'associate', admin ? undefined : user.nombre)
+      : '';
     return form(id ? 'Editar oportunidad' : 'Nueva oportunidad', fields, submit('guardar', id ? 'Guardar cambios' : 'Crear oportunidad')) + modal;
   }
   if (key === 'departamentos') fields = input('Departamento', 'nombre', row?.Departamento);

@@ -9,10 +9,10 @@ import { compare, hash } from 'bcryptjs';
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
-import { accountStatuses, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
+import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canViewCommercialTeam } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerColumn, isCommercialExecutive } from './corporate-profiles';
 
 export interface User extends RowDataPacket {
   id: number;
@@ -94,7 +94,7 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async readiness(withSessions: boolean) {
-    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -105,7 +105,7 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async change(
-    user: Pick<User, 'id' | 'rol' | 'nombre'>,
+    user: Pick<User, 'id' | 'rol' | 'nombre' | 'perfil_corporativo'>,
     key: string,
     form: Record<string, unknown>,
     ip: string,
@@ -157,9 +157,9 @@ export class PortalStore implements OnApplicationShutdown {
     if (!Number.isSafeInteger(id) || id <= 0) return;
     const unrestricted = user.rol === 'ADMIN' || (includeTeam && canViewCommercialTeam(user));
     const [customer] = await this.query<User>(
-      `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,a.nombre agente,d.nombre departamento
+      `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,c.cuenta_creada_por,a.nombre agente,d.nombre departamento
     FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id LEFT JOIN departamentos d ON d.id=a.departamento_id
-    WHERE c.rol='CLIENTE' AND c.id=? ${unrestricted ? '' : user.rol === 'SOPORTE' ? 'AND c.agente_id=?' : 'AND c.id=?'}`,
+    WHERE c.rol='CLIENTE' AND c.id=? ${unrestricted ? '' : user.rol === 'SOPORTE' ? 'AND c.' + commercialAccountOwnerColumn(user) + '=?' : 'AND c.id=?'}`,
       unrestricted ? [id] : [id, user.id],
     );
     return customer;
@@ -175,11 +175,11 @@ export class PortalStore implements OnApplicationShutdown {
   accountPipeline(user: User) {
     const unrestricted = canViewCommercialTeam(user);
     return this.query(
-      `SELECT c.id _id,c.agente_id _agente,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
+      `SELECT c.id _id,c.agente_id _agente,c.cuenta_creada_por _autor,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
         c.segmento_vertical Segmento,c.tipo_empresa Tipo,c.tipo_cuenta \`Estado de cuenta\`,a.nombre Agente
       FROM usuarios c
       LEFT JOIN usuarios a ON a.id=c.agente_id
-      WHERE c.rol='CLIENTE'${unrestricted ? '' : ' AND c.agente_id=?'}
+      WHERE c.rol='CLIENTE'${unrestricted ? '' : ' AND c.' + commercialAccountOwnerColumn(user) + '=?'}
       ORDER BY c.nombre,c.id`,
       unrestricted ? [] : [user.id],
     );
@@ -354,22 +354,31 @@ export class PortalStore implements OnApplicationShutdown {
     });
   }
 
-  async lookupAccountDocument(document: string) {
+  async lookupAccountDocument(user: User, document: string) {
+    const team = canViewCommercialTeam(user);
     const [account] = await this.query(
-      "SELECT id, tax_id, COALESCE(NULLIF(nombre_empresa,''), nombre) nombre FROM usuarios WHERE documento_cuenta=?",
+      "SELECT id,tax_id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,agente_id,cuenta_creada_por FROM usuarios WHERE documento_cuenta=?",
       [document],
     );
-    if (account) return { kind: 'account', id: account.id, name: account.nombre, nit: account.tax_id, document: accountDocument(account.tax_id) };
+    if (account) {
+      if (!team && Number(account[commercialAccountOwnerColumn(user)]) !== user.id) return { kind: 'restricted' };
+      return { kind: 'account', id: account.id, name: account.nombre, nit: account.tax_id, document: accountDocument(account.tax_id) };
+    }
 
     const [opportunity] = await this.query(
-      "SELECT razon_social nombre, contacto, telefono, correo, nit_cc FROM oportunidades WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit_cc,'.',''),' ',''),'-',1)=? ORDER BY actualizado_en DESC,id DESC LIMIT 1",
-      [document],
+      "SELECT razon_social nombre, contacto, telefono, correo, nit_cc FROM oportunidades WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit_cc,'.',''),' ',''),'-',1)=?" +
+        (team ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') +
+        (isCommercialExecutive(user)
+          ? ' AND EXISTS (SELECT 1 FROM usuarios c WHERE c.id=oportunidades.cliente_id AND c.cuenta_creada_por=oportunidades.creada_por)'
+          : '') + ' ORDER BY actualizado_en DESC,id DESC LIMIT 1',
+      team ? [document] : [document, user.id],
     );
     if (opportunity) {
       const { nit_cc, ...data } = opportunity;
       return { kind: 'opportunity', data, document: accountDocument(nit_cc) };
     }
 
+    if (!team) return { kind: 'none' };
     const [lead] = await this.query(
       "SELECT empresa nombre, telefono, email correo, nit FROM leads WHERE SUBSTRING_INDEX(REPLACE(REPLACE(nit,'.',''),' ',''),'-',1)=? ORDER BY id DESC LIMIT 1",
       [document],
@@ -455,7 +464,7 @@ export class PortalStore implements OnApplicationShutdown {
       extraArgs.push(filter.departamento);
     }
     return this.query<Ticket>(
-      `SELECT t.*,c.nombre cliente,c.agente_id asesor,c.nivel,a.nombre agente,d.nombre departamento
+      `SELECT t.*,c.nombre cliente,c.agente_id asesor,c.cuenta_creada_por,c.nivel,a.nombre agente,d.nombre departamento
       FROM tickets t JOIN usuarios c ON c.id=t.usuario_id
       LEFT JOIN usuarios a ON a.id=t.soporte_id LEFT JOIN departamentos d ON d.id=t.departamento_id
       WHERE ${scope.where} ${extraWhere.length ? 'AND ' + extraWhere.join(' AND ') : ''}
@@ -544,7 +553,8 @@ export class PortalStore implements OnApplicationShutdown {
   moveOpportunity(user: User, id: number, origin: string, stage: OpportunityStage, ip: string) {
     return this.transaction(async (db) => {
       const [[record]] = await db.execute<RowDataPacket[]>(
-        'SELECT estado FROM oportunidades WHERE id=?' + (user.rol === 'ADMIN' ? '' : ' AND asesor_id=?') + ' FOR UPDATE',
+        'SELECT estado FROM oportunidades WHERE id=?' +
+          (user.rol === 'ADMIN' ? '' : ' AND ' + commercialOpportunityOwnerColumn(user) + '=?') + ' FOR UPDATE',
         user.rol === 'ADMIN' ? [id] : [id, user.id],
       );
       if (!record) return 'missing';
@@ -565,11 +575,12 @@ export class PortalStore implements OnApplicationShutdown {
   ) {
     const restricted = !canViewCommercialTeam(user);
     const execId = restricted ? user.id : filters.ejecutivo;
+    const account = commercialOpportunityAccount(user);
 
     const opWhere: string[] = [];
     const opArgs: (number | string)[] = [];
     if (execId) {
-      opWhere.push('o.asesor_id=?');
+      opWhere.push('o.' + commercialOpportunityOwnerColumn(user) + '=?');
       opArgs.push(execId);
     }
     if (filters.desde) {
@@ -589,7 +600,7 @@ export class PortalStore implements OnApplicationShutdown {
     const acctWhere = ["rol='CLIENTE'"];
     const acctArgs: (number | string)[] = [];
     if (execId) {
-      acctWhere.push('agente_id=?');
+      acctWhere.push(commercialAccountOwnerColumn(user) + '=?');
       acctArgs.push(execId);
     }
     if (filters.categoria) {
@@ -599,7 +610,8 @@ export class PortalStore implements OnApplicationShutdown {
 
     const [opportunities, accounts, executives] = await Promise.all([
       this.query<RowDataPacket>(
-        `SELECT o.id,o.cliente_id,o.asesor_id,COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social) razon_social,COALESCE(c.tax_id,NULLIF(o.nit_cc,'')) nit,c.fuente_contacto fuente_cuenta,
+        `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,
+          ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
           o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.numero_factura,
           DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
           DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
@@ -607,14 +619,14 @@ export class PortalStore implements OnApplicationShutdown {
           COALESCE(c.segmento_vertical,'') categoria,
           COALESCE(u.nombre,o.asesor_nombre,'Asesor tienda') asesor
          FROM oportunidades o
-         LEFT JOIN usuarios c ON c.id=o.cliente_id
+         ${account.join}
          LEFT JOIN usuarios u ON u.id=o.asesor_id
          ${opClause}
          ORDER BY o.valor_estimado DESC, o.id DESC`,
         opArgs,
       ),
       this.query<RowDataPacket>(
-        `SELECT id,agente_id,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
+        `SELECT id,agente_id,cuenta_creada_por,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
         acctArgs,
       ),
       this.query<RowDataPacket>(
@@ -640,7 +652,7 @@ export class PortalStore implements OnApplicationShutdown {
         ? []
         : this.query<RowDataPacket>(
             "SELECT nivel,COUNT(*) total FROM usuarios WHERE rol='CLIENTE'" +
-              (support ? ' AND agente_id=?' : '') +
+              (support ? ' AND ' + commercialAccountOwnerColumn(user) + '=?' : '') +
               ' GROUP BY nivel',
             support ? [user.id] : [],
           ),

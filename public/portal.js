@@ -622,7 +622,7 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
         signal: current.signal,
       });
       if (request !== current) return;
-      if (!response.ok && response.status !== 400) throw new Error('No se pudo consultar el documento.');
+      if (!response.ok && ![400, 409].includes(response.status)) throw new Error('No se pudo consultar el documento.');
       const found = await response.json();
       if (request !== current) return;
       if (!digit.value && /^\d$/.test(found.document?.verificationDigit ?? '')) {
@@ -630,7 +630,10 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
         lastAutofill.set(digit, digit.value);
       }
 
-      if (found.kind === 'account' && Number(found.id) === Number(form.elements.namedItem('id')?.value)) {
+      if (found.kind === 'restricted') {
+        taxId.setCustomValidity(found.message);
+        result.textContent = found.message;
+      } else if (found.kind === 'account' && Number(found.id) === Number(form.elements.namedItem('id')?.value)) {
         result.textContent = 'Este ID / NIT pertenece a esta cuenta.';
       } else if (found.kind === 'account') {
         taxId.setCustomValidity('Ya existe una cuenta con este ID o NIT.');

@@ -15,7 +15,7 @@ import {
 } from './sections';
 import { projectedLevel } from '../loyalty/progress';
 import { isPlpHibernating, isPlpOperation } from '../loyalty/plp-access';
-import { corporateAccessRole, isCorporateProfile, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialRecord, canViewCommercialTeam, corporateAccessRole, isCorporateProfile, superAdminApproval } from './corporate-profiles';
 
 export class OperationError extends Error {}
 function ensure(valid: unknown, message = 'Revisa los campos del formulario.'): asserts valid {
@@ -37,7 +37,7 @@ function proposed(value: string) {
 
 export async function operate(
   db: PoolConnection,
-  user: Pick<User, 'id' | 'rol' | 'nombre'>,
+  user: Pick<User, 'id' | 'rol' | 'nombre' | 'perfil_corporativo'>,
   key: string,
   form: Record<string, unknown>,
   ip: string,
@@ -125,8 +125,8 @@ export async function operate(
     ensure(isPublic ? action === 'reportar' : (admin || support) && ['guardar', 'eliminar'].includes(action));
     if (action === 'eliminar') {
       ensure(id);
-      const existing = await one('SELECT id,asesor_id FROM oportunidades WHERE id=? FOR UPDATE', [id]);
-      ensure(admin || existing.asesor_id === user.id, 'No tienes permiso para eliminar esta oportunidad.');
+      const existing = await one('SELECT id,asesor_id,creada_por FROM oportunidades WHERE id=? FOR UPDATE', [id]);
+      ensure(canEditCommercialRecord(user, existing.asesor_id, existing.creada_por), 'No tienes permiso para eliminar esta oportunidad.');
       await write('DELETE FROM oportunidades WHERE id=?', [id]);
     } else if (isPublic) {
       const nit = field('nit_cc', 50);
@@ -164,15 +164,16 @@ export async function operate(
       const accountId = Number(field('cliente_id', 12, true));
       ensure(Number.isSafeInteger(accountId) && accountId > 0, 'Selecciona la cuenta asociada.');
       const account = await one(
-        "SELECT id,agente_id,nombre,nombre_empresa,tax_id FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
+        "SELECT id,agente_id,cuenta_creada_por,nombre,nombre_empresa,tax_id FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
         [accountId],
       );
-      ensure(admin || account.agente_id === user.id, 'La cuenta está fuera de tu cartera.');
+      ensure(canViewCommercialTeam(user) || canEditCommercialRecord(user, account.agente_id, account.cuenta_creada_por),
+        'La cuenta está fuera de tu cartera.');
       const existing = id
-        ? await one(`SELECT asesor_id,estado,lineas_solucion,DATE_FORMAT(fecha_cierre,'%Y-%m-%d') fecha_cierre
+        ? await one(`SELECT asesor_id,creada_por,estado,lineas_solucion,DATE_FORMAT(fecha_cierre,'%Y-%m-%d') fecha_cierre
           FROM oportunidades WHERE id=? FOR UPDATE`, [id])
         : undefined;
-      ensure(!existing || admin || existing.asesor_id === user.id, 'No tienes permiso para editar esta oportunidad.');
+      ensure(!existing || canEditCommercialRecord(user, existing.asesor_id, existing.creada_por), 'No tienes permiso para editar esta oportunidad.');
 
       const status = field('estado', 30, true);
       ensure(status && (isOpportunityWorkflowStage(status) || existing?.estado === status), 'Selecciona un estado válido.');
@@ -213,8 +214,8 @@ export async function operate(
         );
       } else {
         id = await write(
-          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,fecha_facturacion,numero_factura,asesor_id,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
-          [...values, user.id],
+          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,fecha_facturacion,numero_factura,asesor_id,creada_por,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
+          [...values, user.id, user.id],
         );
       }
       detail = company;
@@ -254,7 +255,8 @@ export async function operate(
       [field('nombre'), email, field('telefono', 50), nit, await hash(password, 12), role, user.id || null],
     );
   } else {
-    ensure(admin, 'Se requiere administración.');
+    ensure(admin || (key === 'clientes' && !id && action === 'guardar' && canCreateCommercialAccount(user)),
+      'No tienes permiso para realizar esta acción.');
     switch (key) {
       case 'registros':
       case 'aprobaciones': {
@@ -459,8 +461,8 @@ export async function operate(
           await write('DELETE FROM usuarios WHERE id=?', [id]);
           break;
         }
-        const assigned = Number(field('asignado', 12, true)) || null;
-        if (assigned)
+        const assigned = admin ? Number(field('asignado', 12, true)) || null : user.id;
+        if (assigned && admin)
           await one(
             customer
               ? "SELECT id FROM usuarios WHERE rol='SOPORTE' AND id=? FOR UPDATE"
@@ -472,7 +474,7 @@ export async function operate(
           ? await one('SELECT id,email,tax_id,tipo_cuenta FROM usuarios WHERE id=? AND rol=? FOR UPDATE', [id, role])
           : undefined;
         const creatingAccount = customer && !id;
-        const email = field('email', 254, customer).toLowerCase() || (customer ? existing?.email : null) || null;
+        const email = admin ? field('email', 254, customer).toLowerCase() || (customer ? existing?.email : null) || null : null;
         ensure(!email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Ingresa un correo de acceso válido.');
         const companyName = customer ? field('nombre_empresa', 180, !creatingAccount) || null : null;
         const contact = creatingAccount
@@ -480,7 +482,7 @@ export async function operate(
               name: field('contacto_nombre', 150, true),
               phone: field('contacto_telefono', 50, true),
               email: field('contacto_correo', 254, true).toLowerCase(),
-              role: field('contacto_cargo', 80, true) || null,
+              role: admin ? field('contacto_cargo', 80, true) || null : null,
             }
           : null;
         if (contact) {
@@ -502,9 +504,9 @@ export async function operate(
               ensure(unchanged || document, invalidAccountDocumentFields);
               const compType = field('tipo_empresa', 40, !creatingAccount) || null;
               const segment = field('segmento_vertical', 40, !creatingAccount) || null;
-              const source = field('fuente_contacto', 100, true) || null;
+              const source = admin ? field('fuente_contacto', 100, true) || null : null;
               const status = field('tipo_cuenta', 40, !creatingAccount) || null;
-              const tags = field('etiquetas', 500, true) || null;
+              const tags = admin ? field('etiquetas', 500, true) || null : null;
               if (compType) ensure(companyTypes.includes(compType), 'Tipo de empresa no válido.');
               if (segment) ensure(verticalSegments.includes(segment), 'Segmento vertical no válido.');
               if (status) {
@@ -513,7 +515,7 @@ export async function operate(
               return [companyName, document?.formatted ?? (nit || null), compType, segment, source, status, tags];
             })()
           : [];
-        const nextPassword = field('password', 72, customer || Boolean(id));
+        const nextPassword = admin ? field('password', 72, customer || Boolean(id)) : '';
         if (customer) {
           ensure(!nextPassword || email, 'Indica el correo para activar el acceso al portal.');
           ensure(!email || existing?.email || nextPassword, 'Define una contraseña para activar el acceso al portal.');
@@ -547,8 +549,8 @@ export async function operate(
           const passwordHash = await hash(nextPassword || randomUUID(), 12);
           if (contact) {
             id = await write(
-              `INSERT INTO usuarios(nombre,email,telefono,${column},nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,rol,nivel,password) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'PLATA',?)`,
-              [...params, ...crm, role, passwordHash],
+              `INSERT INTO usuarios(nombre,email,telefono,${column},nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,cuenta_creada_por,rol,nivel,password) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'PLATA',?)`,
+              [...params, ...crm, user.id, role, passwordHash],
             );
             if (contact.name || contact.phone || contact.email || contact.role) {
               await write(
@@ -563,7 +565,7 @@ export async function operate(
             );
           }
         }
-        if (customer && plpActive) {
+        if (customer && admin && plpActive) {
           await write('DELETE FROM usuario_beneficios WHERE usuario_id=?', [id]);
           const [items] = await db.query<RowDataPacket[]>('SELECT id FROM beneficios');
           for (const item of items)
