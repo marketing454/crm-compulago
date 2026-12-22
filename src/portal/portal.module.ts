@@ -504,7 +504,8 @@ class PortalController {
       this.store.accountPipeline(user),
       pipelineAccountDialogs(this.store, csrf, user),
     ]);
-    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + dialogs + pipelineOpportunityDialog(csrf));
+    const opportunityDialog = canSeeOpportunities(user) ? pipelineOpportunityDialog(csrf) : '';
+    return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + dialogs + opportunityDialog);
   }
 
   @Post('/app/cuentas/estado/oportunidades')
@@ -592,6 +593,9 @@ class PortalController {
     if (!id || typeof from !== 'string' || from.length > 40 || typeof status !== 'string' || !accountStatuses.includes(status)) {
       return reply.code(400).send({ message: 'Revisa la cuenta y el estado de destino.' });
     }
+    if (status === 'FORECAST' && !canSeeOpportunities(user)) {
+      return reply.code(403).send({ message: 'Tu perfil necesita acceso a Oportunidades para mover cuentas a Forecast.' });
+    }
 
     let result;
     try {
@@ -600,7 +604,7 @@ class PortalController {
       if (!(error instanceof OperationError)) throw error;
       return reply.code(422).send({ message: error.message });
     }
-    if (typeof result === 'object') {
+    if (typeof result === 'object' && 'contact' in result) {
       return reply.code(422).send({
         code: 'APERTURA_CONTACTO_REQUERIDO',
         message: 'Completa el contacto antes de mover la cuenta a Apertura.',
@@ -613,6 +617,11 @@ class PortalController {
     }
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/cuentas/estado?toast=guardado', HttpStatus.SEE_OTHER);
+    }
+    if (typeof result === 'object') {
+      const path = canVisitModulePath(user, '/portal/oportunidades')
+        ? '/portal/oportunidades?editar=' + result.opportunityId : '/app/oportunidades/forecast';
+      return reply.code(HttpStatus.OK).send({ status, id: result.opportunityId, path });
     }
     return reply.code(HttpStatus.OK).send({ status });
   }

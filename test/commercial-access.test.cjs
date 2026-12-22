@@ -20,6 +20,45 @@ const opportunityForm = {
   fecha_cierre: opportunityToday(), descripcion: 'Solución propuesta', valor_estimado: '1000',
 };
 
+test('mover una cuenta a Forecast exige crear una oportunidad vinculada y evita duplicarla', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const user = profile('EJECUTIVO_CORP');
+  const writes = [];
+  let current;
+  store.transaction = async (work) => work({ execute: async (sql, params) => {
+    if (sql.startsWith('SELECT tipo_cuenta')) {
+      return [params[0] === 30 && params[1] === user.id ? [{ tipo_cuenta: current }] : []];
+    }
+    if (sql.startsWith('SELECT id,agente_id,cuenta_creada_por')) {
+      assert.deepEqual(params, [30]);
+      return [[{ nombre: 'Cuenta vinculada', tax_id: '900123456', cuenta_creada_por: user.id }]];
+    }
+    writes.push({ sql, params });
+    if (sql.startsWith('UPDATE usuarios SET tipo_cuenta')) [current] = params;
+    return [{ insertId: 71 }];
+  } });
+  const form = { ...opportunityForm, id: '99', cliente_id: '99', estado: 'FORECAST', estado_oportunidad: 'POC' };
+  const move = (from, data, id = 30) => store.moveAccountStatus(user, id, from, 'FORECAST', '127.0.0.1', data);
+  for (const origin of ['NUEVO', 'APERTURA', 'REACTIVACIÓN', 'RECORDACIÓN', 'SEGUIMIENTO', '']) {
+    current = origin;
+    writes.length = 0;
+    await assert.rejects(move(origin, {}), /Completa los datos para crear la oportunidad/);
+    await assert.rejects(move(origin, { ...form, solucion_0: '' }), /Selecciona al menos una solución/);
+    assert.equal(await move(origin, form, 31), 'missing');
+    assert.equal(current, origin);
+    assert.equal(writes.length, 0);
+    assert.deepEqual(await move(origin, form), { opportunityId: 71 });
+    assert.equal(current, 'FORECAST');
+    assert.equal(writes.length, 4);
+    assert.match(writes[0].sql, /^INSERT INTO oportunidades/);
+    assert.equal(writes[0].params[0], 30);
+    assert.equal(writes[0].params[7], 'POC');
+    assert.deepEqual(writes[2].params, ['FORECAST', 30]);
+    assert.equal(await move(origin, form), 'conflict');
+    assert.equal(writes.length, 4);
+  }
+});
+
 test('los embudos ofrecen agarradera y acción Mover en las tarjetas autorizadas', () => {
   const accounts = [
     { _id: 30, _agente: 8, _autor: 7, Cuenta: 'Cuenta propia reasignada', 'Estado de cuenta': 'NUEVO' },

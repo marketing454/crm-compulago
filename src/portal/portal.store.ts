@@ -355,8 +355,18 @@ export class PortalStore implements OnApplicationShutdown {
       );
       if (!account) return 'missing';
       const current = String(account.tipo_cuenta ?? '');
-      if (current === status) return 'saved';
+      if (current === status) return status === 'FORECAST' && current !== from ? 'conflict' : 'saved';
       if (current !== from) return 'conflict';
+
+      let opportunityId: number | undefined;
+      if (status === 'FORECAST') {
+        if (!Object.hasOwn(form, 'estado_oportunidad')) {
+          throw new OperationError('Completa los datos para crear la oportunidad antes de mover la cuenta a Forecast.');
+        }
+        opportunityId = await operate(db, user, 'oportunidades', {
+          ...form, id: '0', action: 'guardar', cliente_id: String(accountId), estado: form.estado_oportunidad,
+        }, ip);
+      }
 
       if (current === 'NUEVO' && status === 'APERTURA') {
         const [contacts] = await db.execute<RowDataPacket[]>(
@@ -412,7 +422,7 @@ export class PortalStore implements OnApplicationShutdown {
         'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
         [user.id, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
       );
-      return 'saved';
+      return opportunityId === undefined ? 'saved' : { opportunityId };
     });
   }
 

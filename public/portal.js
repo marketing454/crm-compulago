@@ -326,6 +326,9 @@ function connectPipelineFilters(board) {
 }
 
 const refreshPipeline = pipelineScroll ? connectPipelineFilters(pipelineScroll) : null;
+const opportunityDialog = document.querySelector('#quick-opportunity');
+const openPipelineOpportunity = pipelineScroll && opportunityDialog
+  ? connectPipelineOpportunity(pipelineScroll, opportunityDialog) : undefined;
 const editableBoard = document.querySelector('[data-pipeline-editable]');
 if (editableBoard) {
   const forecast = editableBoard.hasAttribute('data-forecast-pipeline');
@@ -414,16 +417,33 @@ if (editableBoard) {
     const data = new URLSearchParams(new FormData(form));
     const status = target.dataset.accountStage;
     const requiresCheck = needsMoveDetails(source.dataset.accountStage, status);
-    data.set('estado', status);
-    if (detailsData) for (const [key, value] of detailsData) data.set(key, value);
     controls.open = false;
-    card.setAttribute('aria-busy', 'true');
     const trigger = controls.querySelector('summary');
     const placeCard = () => {
       target.querySelector('[data-stage-cards]').prepend(card);
       refreshPipeline();
       if (restoreFocus) (card.hidden ? editableBoard : trigger).focus();
     };
+    const updateMoveForm = () => {
+      form.elements.origen.value = status;
+      form.elements.estado.value = '';
+      form.elements.estado.dispatchEvent(new Event('px-select:sync'));
+    };
+    if (!forecast && status === 'FORECAST') {
+      openPipelineOpportunity?.(card, trigger, form.elements.id.value, {
+        action: form.action,
+        origin: form.elements.origen.value,
+        onCreated() {
+          placeCard();
+          updateMoveForm();
+        },
+      });
+      return;
+    }
+
+    data.set('estado', status);
+    if (detailsData) for (const [key, value] of detailsData) data.set(key, value);
+    card.setAttribute('aria-busy', 'true');
     if (!requiresCheck) placeCard();
 
     let failure = 'No se pudo confirmar el cambio. Recarga el tablero para comprobarlo.';
@@ -455,9 +475,7 @@ if (editableBoard) {
           field.parentElement.hidden = false;
         }
       }
-      form.elements.origen.value = status;
-      form.elements.estado.value = '';
-      form.elements.estado.dispatchEvent(new Event('px-select:sync'));
+      updateMoveForm();
       const label = target.querySelector('h2').textContent;
       announce((forecast ? 'Oportunidad' : 'Cuenta') + ' movida a ' + label + '.');
       return true;
@@ -489,7 +507,8 @@ if (editableBoard) {
 
   function updateDropTarget() {
     const hit = document.elementFromPoint(drag.x, drag.y)?.closest('[data-account-stage]');
-    const target = hit?.dataset.accountStage && hit !== drag.source && editableBoard.contains(hit) ? hit : undefined;
+    const allowed = hit?.dataset.accountStage && (hit.dataset.accountStage !== 'FORECAST' || openPipelineOpportunity);
+    const target = allowed && hit !== drag.source && editableBoard.contains(hit) ? hit : undefined;
     if (target !== drag.target) {
       drag.target?.classList.remove('is-drop-target');
       target?.classList.add('is-drop-target');
@@ -863,59 +882,73 @@ function connectPipelineEditor(board, dialog) {
 const pipelineEditor = document.querySelector('#quick-account-edit');
 if (editableBoard && pipelineEditor) connectPipelineEditor(editableBoard, pipelineEditor);
 
-const opportunityDialog = document.querySelector('#quick-opportunity');
-if (pipelineScroll && opportunityDialog) {
-  const form = opportunityDialog.querySelector('form');
+function connectPipelineOpportunity(board, dialog) {
+  const form = dialog.querySelector('form');
+  const title = form.querySelector('h2');
   const body = form.querySelector('.quick-account-body');
   const error = form.querySelector('[data-quick-opportunity-error]');
   const save = form.querySelector('button[type="submit"]');
   const dismiss = [...form.querySelectorAll('[data-close-quick-opportunity]')];
   const feedback = document.querySelector('[data-pipeline-feedback]');
-  let trigger;
+  let context;
   let saving = false;
 
-  pipelineScroll.addEventListener('click', (event) => {
-    const action = event.target.closest('[data-create-opportunity]');
-    if (!action || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (opportunityDialog.open) return;
-    trigger = action;
-    const card = trigger.closest('[data-account-card]');
+  function open(card, trigger, accountId, move) {
+    if (dialog.open) return;
+    context = { card, trigger, move };
     const company = card.querySelector('[data-card-field="company"]').textContent;
     const nit = card.dataset.boardNit;
     form.reset();
     form.elements.valor_estimado.setCustomValidity('');
-    form.elements.cliente_id.value = trigger.dataset.createOpportunity;
+    form.elements.cliente_id.value = accountId;
     form.elements.account_display.value = nit ? company + ' · ' + nit : company;
     form.querySelector('.opportunity-billing').open = false;
+    title.textContent = move ? 'Crear oportunidad para pasar a Forecast' : 'Crear oportunidad';
+    save.textContent = move ? 'Crear y mover a Forecast' : 'Crear oportunidad';
     error.hidden = true;
-    opportunityDialog.showModal();
+    dialog.showModal();
     body.scrollTop = 0;
     form.elements.solucion_0.focus({ preventScroll: true });
+  }
+
+  board.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-create-opportunity]');
+    if (!action || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    open(action.closest('[data-account-card]'), action, action.dataset.createOpportunity);
   });
 
-  for (const button of dismiss) button.addEventListener('click', () => opportunityDialog.close());
-  opportunityDialog.addEventListener('cancel', (event) => {
+  for (const button of dismiss) button.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', (event) => {
     if (saving) event.preventDefault();
   });
-  opportunityDialog.addEventListener('close', () => {
-    trigger?.focus({ preventScroll: true });
-    trigger = undefined;
+  dialog.addEventListener('close', () => {
+    if (context) (context.card.hidden ? board : context.trigger).focus({ preventScroll: true });
+    context = undefined;
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || !context) return;
+    const { move } = context;
+    const data = new URLSearchParams(new FormData(form));
+    if (move) {
+      data.set('id', data.get('cliente_id'));
+      data.set('origen', move.origin);
+      data.set('estado_oportunidad', data.get('estado'));
+      data.set('estado', 'FORECAST');
+    }
     saving = true;
     save.disabled = true;
     error.hidden = true;
     body.inert = true;
     for (const button of dismiss) button.disabled = true;
-    const fallback = 'No se pudo confirmar el guardado. Revisa las oportunidades de la cuenta antes de volver a intentar.';
+    const fallback = move ? 'No se pudo confirmar el guardado. Recarga el embudo para comprobar la etapa de la cuenta.'
+      : 'No se pudo confirmar el guardado. Revisa las oportunidades de la cuenta antes de volver a intentar.';
     try {
-      const response = await fetch(form.action, {
+      const response = await fetch(move?.action ?? form.action, {
         method: 'POST',
         headers: { Accept: 'application/json' },
-        body: new URLSearchParams(new FormData(form)),
+        body: data,
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !Number.isSafeInteger(result.id) || result.id <= 0) {
@@ -924,11 +957,12 @@ if (pipelineScroll && opportunityDialog) {
         return;
       }
       const link = document.createElement('a');
-      link.href = '/portal/oportunidades?editar=' + result.id;
-      link.textContent = 'Ver oportunidad';
+      link.href = move ? result.path : '/portal/oportunidades?editar=' + result.id;
+      link.textContent = result.path === '/app/oportunidades/forecast' ? 'Ver embudo de oportunidades' : 'Ver oportunidad';
+      move?.onCreated();
       feedback.classList.remove('is-error');
-      feedback.replaceChildren('Oportunidad creada. ', link);
-      opportunityDialog.close();
+      feedback.replaceChildren(move ? 'Oportunidad creada y cuenta movida a Forecast. ' : 'Oportunidad creada. ', link);
+      dialog.close();
     } catch {
       error.textContent = fallback;
       error.hidden = false;
@@ -940,6 +974,7 @@ if (pipelineScroll && opportunityDialog) {
       if (!error.hidden) error.focus();
     }
   });
+  return open;
 }
 
 if (pipelineScroll) {

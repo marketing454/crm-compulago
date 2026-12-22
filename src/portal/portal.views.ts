@@ -367,6 +367,10 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
   const canUseTeamAccounts = user && canViewCommercialTeam(user);
   const canListAccounts = !user || canVisitModulePath(user, '/portal/clientes');
   const canListOpportunities = !user || canVisitModulePath(user, '/portal/oportunidades');
+  const canMoveToForecast = !user || canSeeOpportunities(user);
+  const moveOptions = Object.fromEntries(accountStatuses
+    .filter((status) => status !== 'FORECAST' || canMoveToForecast)
+    .map((status) => [status, status]));
   const byStatus = new Map(accountStatuses.map((status) => [status, [] as Record<string, unknown>[]]));
   const unclassified: Record<string, unknown>[] = [];
   for (const account of accounts) {
@@ -400,7 +404,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
       const manage = !user || canEditCommercialRecord(user, row._agente, row._autor);
       const movable = canMove && (canUseTeamAccounts || manage);
       const move = movable ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
-        Object.fromEntries(accountStatuses.map((value) => [value, value])), 'Cambiar etapa de la cuenta') : '';
+        moveOptions, 'Cambiar etapa de la cuenta') : '';
       return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'}
         data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
