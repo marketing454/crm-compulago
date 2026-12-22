@@ -399,7 +399,37 @@ test('la probabilidad de OPT usa los límites inclusivos de días desde la creac
   assert.equal(opportunityProbability(null), null);
 });
 
-test('el alta de cuentas exige identificación, razón social, contacto y clasificación', async () => {
+test('el guardado crea cuentas con contacto vacío o parcial y valida los datos que se incluyen', async () => {
+  const { operate } = require('../dist/portal/operations');
+  const writes = [];
+  const db = {
+    execute: async (sql, values) => {
+      writes.push({ sql, values });
+      return [{ insertId: 42 }];
+    },
+  };
+  const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin' };
+  const form = {
+    action: 'guardar', tax_id: '900123456', nombre_empresa: 'Cuenta de prueba',
+    tipo_cuenta: 'NUEVO', tipo_empresa: 'PyME', segmento_vertical: 'INDUSTRIA',
+  };
+  const save = (contact) => operate(db, admin, 'clientes', { ...form, ...contact }, '127.0.0.1');
+  await save({});
+  assert.match(writes[0].sql, /INSERT INTO usuarios.*nombre_empresa,tax_id/);
+  assert.equal(writes.some(({ sql }) => sql.includes('INSERT INTO cuenta_contactos')), false);
+
+  writes.length = 0;
+  await save({ contacto_correo: '  ventas@ejemplo.com  ' });
+  const contact = writes.find(({ sql }) => sql.includes('INSERT INTO cuenta_contactos'));
+  assert.deepEqual(contact?.values, [42, '', null, 'ventas@ejemplo.com', null]);
+
+  writes.length = 0;
+  await assert.rejects(save({ contacto_telefono: 'abc' }), /Ingresa un teléfono válido/);
+  await assert.rejects(save({ contacto_correo: 'ventas' }), /Ingresa un correo válido/);
+  assert.equal(writes.length, 0);
+});
+
+test('el alta de cuentas exige identificación, razón social y clasificación y deja el contacto opcional', async () => {
   const { customerPage } = require('../dist/portal/portal.views');
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin', pendientes: 0 };
   const formHtml = await modulePage(
@@ -418,9 +448,6 @@ test('el alta de cuentas exige identificación, razón social, contacto y clasif
     'name="segmento_vertical"',
     'name="tipo_cuenta"',
     'name="asignado"',
-    'name="contacto_nombre" value="" required',
-    'name="contacto_telefono" value="" required',
-    'name="contacto_correo" value="" required',
     'name="nombre_empresa" value="" required',
     'name="tax_id" value="" required',
     'name="tax_id_dv" value="" aria-label="Dígito de verificación"',
@@ -445,6 +472,11 @@ test('el alta de cuentas exige identificación, razón social, contacto y clasif
     'Otros',
   ]) {
     assert.ok(formHtml.includes(field), `Falta ${field} en formulario de Cuentas`);
+  }
+  for (const field of ['contacto_nombre', 'contacto_telefono', 'contacto_correo']) {
+    const contactInput = formHtml.match(new RegExp(`<input[^>]*name="${field}"[^>]*>`))?.[0];
+    assert.ok(contactInput, `Falta el campo ${field}`);
+    assert.doesNotMatch(contactInput, /\brequired\b/);
   }
   assert.match(formHtml, /<option value="FORECAST">FORECAST<\/option>/);
   assert.match(formHtml, /account-create-classification[\s\S]*?<label>Propietario \(Asesor\)<select name="asignado"/);

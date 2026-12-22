@@ -477,15 +477,15 @@ export async function operate(
         const companyName = customer ? field('nombre_empresa', 180, !creatingAccount) || null : null;
         const contact = creatingAccount
           ? {
-              name: field('contacto_nombre', 150),
-              phone: field('contacto_telefono', 50),
-              email: field('contacto_correo', 254).toLowerCase(),
+              name: field('contacto_nombre', 150, true),
+              phone: field('contacto_telefono', 50, true),
+              email: field('contacto_correo', 254, true).toLowerCase(),
               role: field('contacto_cargo', 80, true) || null,
             }
           : null;
         if (contact) {
-          ensure(validContactPhone(contact.phone), 'Ingresa un teléfono válido para el contacto.');
-          ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email), 'Ingresa un correo válido para el contacto.');
+          ensure(!contact.phone || validContactPhone(contact.phone), 'Ingresa un teléfono válido para el contacto.');
+          ensure(!contact.email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email), 'Ingresa un correo válido para el contacto.');
         }
         const params = [
           creatingAccount ? companyName : field('nombre', customer ? 180 : 100),
@@ -550,10 +550,12 @@ export async function operate(
               `INSERT INTO usuarios(nombre,email,telefono,${column},nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,rol,nivel,password) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'PLATA',?)`,
               [...params, ...crm, role, passwordHash],
             );
-            await write(
-              'INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
-              [id, contact.name, contact.phone, contact.email, contact.role],
-            );
+            if (contact.name || contact.phone || contact.email || contact.role) {
+              await write(
+                'INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
+                [id, contact.name, contact.phone || null, contact.email || null, contact.role],
+              );
+            }
           } else {
             id = await write(
               `INSERT INTO usuarios(nombre,email,telefono,${column},rol,nivel,password) VALUES(?,?,?,?,?,'PLATA',?)`,

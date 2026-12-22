@@ -246,8 +246,8 @@ export class PortalStore implements OnApplicationShutdown {
       if (opening && !validPrimary && !anotherContact) {
         throw new OperationError('Completa el nombre y el teléfono del contacto para pasar la cuenta a Apertura.');
       }
-      if (changeContact && !validPrimary) {
-        throw new OperationError('Ingresa el nombre y un teléfono válido para el contacto.');
+      if (phone && phone !== (primary?.telefono ?? '') && !validContactPhone(phone)) {
+        throw new OperationError('Ingresa un teléfono válido para el contacto.');
       }
       if (opening && !existingContact && !(role || contactRoles.includes(primary?.cargo))) {
         return { kind: 'contact-role-required' } as const;
@@ -262,10 +262,10 @@ export class PortalStore implements OnApplicationShutdown {
       if (changeContact) {
         if (primary) {
           await db.execute('UPDATE cuenta_contactos SET nombre=?,telefono=?,correo=?,cargo=? WHERE id=? AND cuenta_id=?',
-            [name, phone, email || null, role || primary.cargo || null, primary.id, accountId]);
+            [name, phone || null, email || null, role || primary.cargo || null, primary.id, accountId]);
         } else {
           await db.execute('INSERT INTO cuenta_contactos(cuenta_id,nombre,telefono,correo,cargo) VALUES(?,?,?,?,?)',
-            [accountId, name, phone, email || null, role || null]);
+            [accountId, name, phone || null, email || null, role || null]);
         }
       }
       await db.execute(

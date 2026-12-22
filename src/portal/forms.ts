@@ -90,12 +90,11 @@ function accountDocumentInputs(person: Record<string, unknown> | undefined, requ
 }
 
 function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false) {
-  const required = editing ? '' : 'required ';
   return createFormSection('account-identification', 'Datos de la cuenta', 'Building2',
     `<div class="account-create-grid account-create-identity">
       <div data-account-document>
         <div class="account-document-row">
-          ${accountDocumentInputs(person, required)}
+          ${accountDocumentInputs(person, editing ? '' : 'required ')}
           <button type="button" class="btn secondary" data-document-check aria-label="Consultar ID / NIT">${icon('Search')}Consultar</button>
         </div>
         <div id="account-document-result" class="account-document-result" role="status"></div>
@@ -104,9 +103,9 @@ function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?
     </div>`,
   ) + createFormSection('account-contact', 'Contacto principal', 'ContactRound',
     '<div class="account-create-grid account-create-contact">' +
-    input('Nombre', 'contacto_nombre', person?.contacto_nombre, 'text', required + 'maxlength="150"') +
-    input('Teléfono', 'contacto_telefono', person?.contacto_telefono, 'tel', required + 'maxlength="50" placeholder="+57 300 000 0000"') +
-    input('Correo electrónico', 'contacto_correo', person?.contacto_correo, 'email', required + 'maxlength="254" placeholder="nombre@empresa.com"') +
+    input('Nombre', 'contacto_nombre', person?.contacto_nombre, 'text', 'maxlength="150"') +
+    input('Teléfono', 'contacto_telefono', person?.contacto_telefono, 'tel', 'maxlength="50" placeholder="+57 300 000 0000"') +
+    input('Correo electrónico', 'contacto_correo', person?.contacto_correo, 'email', 'maxlength="254" placeholder="nombre@empresa.com"') +
     (editing ? `<label hidden data-edit-contact-role>Cargo del contacto<select name="contacto_cargo" disabled><option value="">Seleccionar</option>${contactRoles.map((role) => `<option>${e(role)}</option>`).join('')}</select></label>` : '') +
     '</div>',
   ) + createFormSection('account-classification', 'Clasificación', 'SlidersHorizontal',
