@@ -18,6 +18,13 @@ origin="https://$domain"
 export PATH="$node_bin:$PATH"
 node -e 'if (![24, 26].includes(Number(process.versions.node.split(".")[0]))) process.exit(1)'
 
+npm_command=("$node_bin/npm")
+node_runtime="$(realpath -- "$node_bin/node")"
+npm_cli="${node_runtime%/*}/../lib/node_modules/npm/bin/npm-cli.js"
+if [[ -f "$npm_cli" ]]; then
+  npm_command=("$node_bin/node" "$npm_cli")
+fi
+
 archive="$home/.compulago-deploy/$revision.tar.gz"
 [[ -f "$archive" ]]
 mkdir -p -- "$app/releases" "$app/tmp" "$app/shared/uploads"
@@ -57,10 +64,19 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
 tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$release"
-[[ -f "$release/dist/main.js" && -f "$release/deploy/cpanel-app.cjs" ]]
+[[ -f "$release/dist/main.js" && -f "$release/deploy/cpanel-app.cjs" && -f "$release/package.json" ]]
+[[ -f "$release/package-lock.json" ]] || {
+  printf 'El paquete de la versión debe incluir package-lock.json.\n' >&2
+  exit 1
+}
 (
   cd "$release"
-  npm ci --omit=dev --ignore-scripts --no-audit --no-fund </dev/null
+  npm_project=("${npm_command[@]}" --prefix "$release" --global=false)
+  [[ "$("${npm_project[@]}" root)" == "$release/node_modules" ]] || {
+    printf 'npm está apuntando fuera del directorio de la versión. Revisa el entorno Node.js de cPanel.\n' >&2
+    exit 1
+  }
+  "${npm_project[@]}" ci --omit=dev --ignore-scripts --no-audit --no-fund </dev/null
 )
 printf '%s\n' "$revision" > "$release/.release"
 
