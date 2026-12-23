@@ -766,10 +766,12 @@ export class PortalStore implements OnApplicationShutdown {
           DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
           ${opportunityAge} dias,
           COALESCE(c.segmento_vertical,'') categoria,
-          COALESCE(u.nombre,o.asesor_nombre,'Asesor tienda') asesor
+          COALESCE(u.nombre,o.asesor_nombre,'Asesor tienda') asesor,
+          COALESCE(uc.nombre,u.nombre,o.asesor_nombre,'') creador
          FROM oportunidades o
          ${account.join}
          LEFT JOIN usuarios u ON u.id=o.asesor_id
+         LEFT JOIN usuarios uc ON uc.id=o.creada_por
          ${opClause}
          ORDER BY o.valor_estimado DESC, o.id DESC`,
         opArgs,

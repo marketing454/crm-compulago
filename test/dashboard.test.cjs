@@ -191,7 +191,7 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
     filters: { desde: '2026-01-01', categoria: 'SALUD' },
     executives: [],
     opportunities: [
-      { id: 1, asesor_id: 3, estado: 'ES', razon_social: 'Estudio activo', nit: '900123456-7', lineas_solucion: 'CONECTIVIDAD',
+      { id: 1, asesor_id: 3, creada_por: 5, asesor: 'Laura Gómez', creador: 'Jefe Comercial', estado: 'ES', razon_social: 'Estudio activo', nit: '900123456-7', lineas_solucion: 'CONECTIVIDAD',
         fuente_cuenta: 'Referido', valor_estimado: 100 },
       { id: 2, asesor_id: 3, estado: 'COTIZADA', razon_social: 'Cotización histórica', valor_estimado: 200 },
       { id: 3, asesor_id: 3, estado: 'GANADA', razon_social: 'Venta histórica', valor_estimado: 300 },
@@ -199,9 +199,15 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
     ],
   }, 'token');
   assert.deepEqual([...html.matchAll(/data-account-stage="([^"]*)"/g)].map((match) => match[1]), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
+  assert.match(html, /<h2 id="account-stage-0">ES<\/h2>[\s\S]*?<small class="account-stage-subtitle">Estudio<\/small>/);
+  assert.match(html, /<h2 id="account-stage-1">POC<\/h2>[\s\S]*?<small class="account-stage-subtitle">Por orden de compra<\/small>/);
+  assert.match(html, /<h2 id="account-stage-2">CO<\/h2>[\s\S]*?<small class="account-stage-subtitle">Con orden de compra<\/small>/);
+  assert.match(html, /<h2 id="account-stage-3">PF<\/h2>[\s\S]*?<small class="account-stage-subtitle">Por facturar<\/small>/);
+  assert.match(html, /<h2 id="account-stage-4">F<\/h2>[\s\S]*?<small class="account-stage-subtitle">Facturado<\/small>/);
   assert.match(html, /data-account-stage="ES"[\s\S]*?data-stage-amount>\$300[\s\S]*?name="origen" value="COTIZADA"/);
   const card = html.match(/<li class="pipeline-card"[^>]*data-board-name="1 OPT-1 [^"]*"[^>]*>[\s\S]*?<\/li>/)[0];
   assert.match(card, /data-pipeline-card-name>Estudio activo<\/a>\s*<span class="pipeline-card-nit"[^>]*>900123456-7<\/span>/);
+  assert.match(card, /data-card-owner title="Creada por Jefe Comercial · Asignada a Laura Gómez"[\s\S]*?<span>Jefe Comercial<\/span>/);
   const summary = card.match(/<dl>([\s\S]*?)<\/dl>/)[1];
   assert.deepEqual([...summary.matchAll(/<dt>(.*?)<\/dt>/g)].map(([, label]) => label), ['Oportunidad', 'Soluciones', 'Valor']);
   const details = card.match(/<details class="pipeline-card-details">([\s\S]*?)<\/details>/)[1];

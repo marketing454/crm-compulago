@@ -1933,8 +1933,38 @@ input[type='search']:focus {
   align-items: center;
   gap: 8px;
 }
+.account-stage-title.has-subtitle {
+  align-items: flex-start;
+}
+.account-stage-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.account-stage-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.account-stage-title.has-subtitle h2 {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.account-stage-subtitle {
+  display: block;
+  padding-left: 17px;
+  color: #5b706b;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 [data-forecast-pipeline] .account-stage-title {
-  min-height: 36px;
+  min-height: 38px;
 }
 .account-stage-title h2 {
   display: flex;
@@ -2202,6 +2232,34 @@ input[type='search']:focus {
   gap: 8px;
   padding-top: 9px;
   border-top: 1px solid #d8e3df;
+}
+.pipeline-forecast-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.pipeline-card-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+  color: #4b655e;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pipeline-card-owner .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: #6b857e;
+}
+.pipeline-card-owner > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pipeline-forecast-actions .pipeline-card-move {
+  margin-left: auto;
 }
 .pipeline-action {
   display: grid;

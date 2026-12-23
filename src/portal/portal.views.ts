@@ -281,19 +281,21 @@ function heading(title: string, action = '') {
   return `<div class="row heading"><h1>${e(title)}</h1>${action}</div>`;
 }
 function pipelineColumn({
-  index, key, title, filter, list, listText, accent, tint, count, cards, empty, value,
+  index, key, title, subtitle = '', filter, list, listText, accent, tint, count, cards, empty, value,
 }: {
-  index: number; key: string; title: string; filter: string; list: string; listText: string;
+  index: number; key: string; title: string; subtitle?: string; filter: string; list: string; listText: string;
   accent: string; tint: string; count: number; cards: string; empty: string;
   value?: { label: string; total: number };
 }) {
+  const fullLabel = subtitle ? `${title} · ${subtitle}` : title;
   return `<section class="account-stage" aria-labelledby="account-stage-${index}" data-account-stage="${e(key)}" style="--stage-accent:${accent};--stage-tint:${tint}">
     <div class="account-stage-head">
-      <div class="account-stage-title">
-        <h2 id="account-stage-${index}">${e(title)}</h2>
-        <span class="account-stage-count" data-stage-count>${count}</span>
+      <div class="account-stage-title${subtitle ? ' has-subtitle' : ''}">
+        ${subtitle
+          ? `<div class="account-stage-heading"><div class="account-stage-code-row"><h2 id="account-stage-${index}">${e(title)}</h2><span class="account-stage-count" data-stage-count>${count}</span></div><small class="account-stage-subtitle">${e(subtitle)}</small></div>`
+          : `<h2 id="account-stage-${index}">${e(title)}</h2><span class="account-stage-count" data-stage-count>${count}</span>`}
         <details class="account-stage-options" data-pipeline-popover>
-          <summary class="pipeline-action" aria-label="Opciones de ${e(title)}" data-pipeline-tip="Opciones de ${e(title)}">${icon('Ellipsis')}</summary>
+          <summary class="pipeline-action" aria-label="Opciones de ${e(fullLabel)}" data-pipeline-tip="Opciones de ${e(fullLabel)}">${icon('Ellipsis')}</summary>
           <div class="account-stage-menu">
             <button type="button" data-filter-stage="${e(filter)}">Filtrar por esta etapa</button>
             ${list ? `<a href="${e(list)}">${listText}</a>` : ''}
@@ -479,7 +481,8 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
   const displayDate = (date: unknown) => typeof date === 'string' ? date.split('-').reverse().join('/') : '';
   const columns = definitions.map(([code, label], index) => {
     const rows = groups[index];
-    const title = code === 'PERDIDA' ? label : label + ' (' + code + ')';
+    const title = code === 'PERDIDA' ? label : code;
+    const subtitle = code === 'PERDIDA' ? 'Cerrada sin venta' : label;
     const stageParams = new URLSearchParams(listParams);
     stageParams.set('etapa', code);
     const cards = rows.map((row) => {
@@ -493,6 +496,11 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const editable = canEditCommercialOpportunity(user, row.asesor_id, row.creada_por, row.tienda, row.asignada_por_equipo);
       const movable = canViewCommercialTeam(user) || editable;
       const canOpenEditor = editable && canList && canOpenAccounts;
+      const creatorName = String(row.creador || row.asesor || '').trim() || 'Sin asignar';
+      const advisorName = String(row.asesor || '').trim();
+      const ownerTooltip = advisorName && advisorName !== creatorName
+        ? `Creada por ${creatorName} · Asignada a ${advisorName}`
+        : `Creada por ${creatorName}`;
       return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
@@ -518,13 +526,14 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion), !row.fecha_facturacion)}
           ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
         `)}
-        <div class="pipeline-card-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
+        <div class="pipeline-card-actions pipeline-forecast-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
           ${account && canOpenAccounts ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
+          <span class="pipeline-card-owner" data-card-owner title="${e(ownerTooltip)}">${icon('UserRound')}<span>${e(creatorName)}</span></span>
           ${movable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}
         </div>
       </li>`;
     }).join('');
-    return pipelineColumn({ index, key: code, title, filter: code, list: canList ? listPath + '?' + stageParams.toString() : '',
+    return pipelineColumn({ index, key: code, title, subtitle, filter: code, list: canList ? listPath + '?' + stageParams.toString() : '',
       listText: 'Ver etapa en Oportunidades', accent: colors[index], tint: tints[index],
       count: rows.length, cards, empty: 'Sin oportunidades',
       value: { label: 'Valor total', total: rows.reduce((sum, row) => sum + Number(row.valor_estimado || 0), 0) } });
