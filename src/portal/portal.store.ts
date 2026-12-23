@@ -779,7 +779,9 @@ export class PortalStore implements OnApplicationShutdown {
         acctArgs,
       ) : [],
       this.query<RowDataPacket>(
-        `SELECT u.id,u.nombre,u.rol,u.perfil_corporativo,m.monto meta${includeTeamGoal ? ',SUM(m.monto) OVER () meta_equipo' : ''}
+        `SELECT u.id,u.nombre,u.rol,u.perfil_corporativo,m.monto meta,m.venta_total_erp${
+          includeTeamGoal ? ',SUM(m.monto) OVER () meta_equipo,SUM(m.venta_total_erp) OVER () venta_erp_equipo' : ''
+        }
          FROM usuarios u LEFT JOIN crm_metas_comerciales m
            ON m.destinatario_id=u.id AND m.destinatario_id>0 AND u.rol='SOPORTE' AND u.perfil_corporativo='EJECUTIVO_CORP'
          WHERE u.rol IN ('SOPORTE','ADMIN')` +
@@ -794,6 +796,7 @@ export class PortalStore implements OnApplicationShutdown {
       accounts,
       executives,
       teamGoal: includeTeamGoal ? executives[0]?.meta_equipo ?? null : null,
+      teamErpSales: includeTeamGoal ? executives[0]?.venta_erp_equipo ?? null : null,
     };
   }
 

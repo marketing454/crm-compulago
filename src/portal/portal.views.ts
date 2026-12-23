@@ -18,7 +18,7 @@ import {
   verticalSegments,
 } from './sections';
 import {
-  canonicalOpportunitySolution, isActiveForecastOpportunity, isWonOpportunity,
+  canonicalOpportunitySolution, isActiveForecastOpportunity, isInvoicedForecastOpportunity, isWonOpportunity,
   forecastStageStates, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
 } from './opportunities';
 
@@ -618,7 +618,7 @@ export function commercialDashboard(
     const width = digits * 0.68 + separators * 0.34 + symbols * 0.86;
     return `<span class="co-fit-value" style="--co-value-width:${width.toFixed(2)}"${width > 9 ? ' data-co-wide' : ''}>${e(text)}</span>`;
   };
-  const { filters, opportunities, accounts, executives, teamGoal } = data;
+  const { filters, opportunities, accounts, executives, teamGoal, teamErpSales } = data;
   const accountsVisible = canSeeAccounts(user);
   const opportunitiesVisible = canSeeOpportunities(user);
   const opportunityListVisible = canVisitModulePath(user, '/portal/oportunidades');
@@ -640,11 +640,11 @@ export function commercialDashboard(
   const ratio = (value: number) => value.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '×';
   const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`;
   const active = opportunities.filter((row) => isActiveForecastOpportunity(row.estado));
+  const invoiced = opportunities.filter((row) => isInvoicedForecastOpportunity(row.estado));
   const won = opportunities.filter((row) => isWonOpportunity(row.estado));
   const lost = opportunities.filter((row) => row.estado === 'PERDIDA');
   const forecastValue = sum(active);
-  const wonValue = sum(won);
-  const lostValue = sum(lost);
+  const invoicedForecastValue = sum(invoiced);
 
   const filterParams = new URLSearchParams();
   if (filters.desde) filterParams.set('desde', filters.desde);
@@ -743,14 +743,28 @@ export function commercialDashboard(
   const forecastTitle = selectedAdvisorName ? `Forecast - ${selectedAdvisorName}` : 'Valor de forecast';
   const teamOverview = teamAccess && !filters.ejecutivo;
   const targetAmount = (teamOverview ? teamGoal : scopedExecutives[0]?.meta) ?? null;
-  const target = Number(targetAmount ?? 0);
-  const targetText = targetAmount === null ? null : money(targetAmount);
-  const targetLabel = teamOverview ? 'Meta del equipo' : teamAccess ? 'Meta del ejecutivo' : 'Mi meta';
-  const coverage = target ? forecastValue / target : 0;
-  const attainment = percent(wonValue, target);
-  const gaugeValue = Math.min(100, Math.max(0, target ? wonValue / target * 100 : 0));
-  const closingBase = 33;
-  const closingProbability = Math.min(100, Math.round(coverage * closingBase));
+  const target = targetAmount === null ? 0 : Number(targetAmount);
+  const hasTarget = Number.isFinite(target) && target > 0;
+  const targetText = hasTarget ? money(target) : null;
+  const targetScopeLabel = teamOverview ? 'Meta del equipo' : teamAccess ? 'Meta del asesor' : 'Mi meta';
+  const advisorErpRows = advisors.filter((executive) => executive.venta_total_erp !== null && executive.venta_total_erp !== undefined && executive.venta_total_erp !== '');
+  const resolvedTeamErp = teamErpSales !== undefined
+    ? teamErpSales
+    : advisorErpRows.length
+      ? advisorErpRows.reduce((total, executive) => total + Number(executive.venta_total_erp || 0), 0)
+      : null;
+  const erpSalesAmount = (teamOverview ? resolvedTeamErp : scopedExecutives[0]?.venta_total_erp) ?? null;
+  const hasErpSales = erpSalesAmount !== null && erpSalesAmount !== '';
+  const erpSalesValue = hasErpSales ? Number(erpSalesAmount) : 0;
+  const formatPct = (value: number) =>
+    value.toLocaleString('es-CO', { maximumFractionDigits: 1 }) + ' %';
+  const signedMoney = (value: number) =>
+    value < 0 ? '-' + money(Math.abs(value)) : money(value);
+  const projectedForecast = forecastValue * 0.33;
+  const projectedCompliance = hasTarget ? (projectedForecast / target) * 100 : null;
+  const realCompliance = hasTarget ? (erpSalesValue / target) * 100 : null;
+  const gaugeValue = realCompliance === null ? 0 : Math.min(100, Math.max(0, realCompliance));
+  const salesDifference = erpSalesValue - invoicedForecastValue;
   const stageRows = (Object.keys(opportunityWorkflow) as OpportunityStage[]).map((stage) => {
     const entries = opportunities.filter((row) => forecastStageStates[stage].includes(String(row.estado)));
     const name = opportunityWorkflow[stage];
@@ -764,18 +778,19 @@ export function commercialDashboard(
       <header class="co-card-heading"><h2>${e(forecastTitle)}</h2>${canVisitModulePath(user, '/metas-comerciales')
         ? `<a class="co-goals-link" href="/metas-comerciales">${icon('Goal')}Configurar metas</a>` : ''}</header>
       <div class="co-forecast-main">
-        <div class="co-forecast-amount co-active-value"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'negocio abierto', 'negocios abiertos')}</small></div>
-        <div class="co-forecast-amount"><span>Monto ganado</span><strong>${fitValue(money(wonValue))}</strong><small>${countLabel(won.length, 'oportunidad ganada', 'oportunidades ganadas')}</small></div>
-        <div class="co-gauge"${target ? ` role="meter" aria-label="Avance frente a la meta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${attainment} % de la meta"` : ''}>
+        <div class="co-forecast-amount co-projected"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'oportunidad abierta', 'oportunidades abiertas')} · Proyectado</small></div>
+        <div class="co-forecast-amount co-actual"><span>Venta Forecast</span><strong>${fitValue(money(invoicedForecastValue))}</strong><small>${countLabel(invoiced.length, 'oportunidad facturada', 'oportunidades facturadas')}</small></div>
+        <div class="co-forecast-amount co-actual"><span>Venta total</span><strong>${fitValue(money(erpSalesValue))}</strong><small>${hasErpSales ? 'Facturado en ERP' : 'Sin registro en ERP'}</small></div>
+        <div class="co-gauge"${realCompliance !== null ? ` role="meter" aria-label="Cumplimiento real" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${formatPct(realCompliance)} de cumplimiento real"` : ''}>
           <svg viewBox="0 0 180 103" aria-hidden="true"><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-track"/><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-fill" pathLength="100" stroke-dasharray="${gaugeValue} 100"/></svg>
-          <div><strong>${target ? fitValue(attainment.toLocaleString('es-CO') + ' %') : '—'}</strong><small>${target ? 'de la meta' : 'Meta sin definir'}</small></div>
+          <div><strong>${realCompliance !== null ? fitValue(formatPct(realCompliance)) : '—'}</strong><small>${realCompliance !== null ? 'Cumplimiento real' : 'Meta sin definir'}</small></div>
         </div>
       </div>
       <dl class="co-forecast-stats">
-        <div><dt>${targetLabel}</dt><dd>${targetText ? fitValue(targetText) : 'Sin definir'}</dd></div>
-        <div><dt>Cobertura</dt><dd>${target ? fitValue(ratio(coverage)) : '—'}</dd><small>Objetivo: ${ratio(3)}</small></div>
-        <div><dt>Prob. de cierre</dt><dd>${target ? fitValue(closingProbability + ' %') : '—'}</dd><small>Base: ${closingBase} %</small></div>
-        <div><dt>Monto perdido</dt><dd>${fitValue(money(lostValue))}</dd><small>${countLabel(lost.length, 'oportunidad', 'oportunidades')}</small></div>
+        <div><dt>Meta comercial</dt><dd>${targetText ? fitValue(targetText) : 'Sin definir'}</dd><small>${targetScopeLabel}</small></div>
+        <div class="co-projected"><dt>Proyección Forecast</dt><dd>${fitValue(money(projectedForecast))}</dd><small>33 % proyectado de FA</small></div>
+        <div class="co-projected"><dt>Proyección de cumplimiento</dt><dd>${projectedCompliance !== null ? fitValue(formatPct(projectedCompliance)) : '—'}</dd><small>${projectedCompliance !== null ? 'Proyectado vs. meta' : 'Meta sin definir'}</small></div>
+        <div class="co-actual${salesDifference < 0 ? ' co-negative-diff' : ''}"><dt>Diferencia de ventas</dt><dd>${fitValue(signedMoney(salesDifference))}</dd><small>Venta total − Venta Forecast</small></div>
       </dl>
     </article>
     <article class="co-card co-status">

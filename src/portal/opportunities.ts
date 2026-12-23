@@ -133,6 +133,10 @@ export function isWonOpportunity(state: unknown) {
   return state === 'F' || state === 'GANADA';
 }
 
+export function isInvoicedForecastOpportunity(state: unknown) {
+  return state === 'F';
+}
+
 const wonStates = ['F', 'GANADA'];
 export const closedOpportunityStates = [...wonStates, 'ABANDONADA', 'PERDIDA'];
 export const opportunityGroups = {

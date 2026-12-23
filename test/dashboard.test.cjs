@@ -124,7 +124,7 @@ test('desempeño por ejecutivo solo muestra y totaliza a los ejecutivos corporat
   assert.match(html, /\$1\.500 de forecast activo/);
 });
 
-test('el forecast activo suma el valor completo de las cuatro etapas abiertas', () => {
+test('el forecast activo suma el valor completo de las cuatro etapas abiertas y separa facturado de ganado', () => {
   const states = ['ES', 'POC', 'CO', 'PF', 'F', 'GANADA', 'PERDIDA', 'ABANDONADA', ''];
   const values = ['1000000.25', '2000000.25', '3000000.25', '4000000.50', '5000000.00', '6000000.00', '7000000.00', '8000000.00', '9000000.00'];
   const opportunities = states.map((estado, index) => ({
@@ -135,14 +135,15 @@ test('el forecast activo suma el valor completo de las cuatro etapas abiertas', 
   });
   const before = render();
   assert.match(before, /4 oportunidades abiertas.*\$10\.000\.001,25 de forecast activo/);
-  assert.match(before, /Forecast activo<\/span><strong>.*?\$10\.000\.001,25.*?<small>4 negocios abiertos<\/small>/);
+  assert.match(before, /Forecast activo<\/span><strong>.*?\$10\.000\.001,25.*?<small>4 oportunidades abiertas · Proyectado<\/small>/);
+  assert.match(before, /Venta Forecast<\/span><strong>.*?\$5\.000\.000.*?<small>1 oportunidad facturada<\/small>/);
   assert.match(before, /Total \(4\)<\/th><td colspan="6">\$10\.000\.001,25<\/td>/);
   assert.match(before, /aria-valuenow="10000001.25"/);
 
   opportunities[3].estado = 'F';
   const after = render();
   assert.match(after, /3 oportunidades abiertas.*\$6\.000\.000,75 de forecast activo/);
-  assert.match(after, /Monto ganado<\/span><strong>.*?\$15\.000\.000,5.*?<small>3 oportunidades ganadas<\/small>/);
+  assert.match(after, /Venta Forecast<\/span><strong>.*?\$9\.000\.000,5.*?<small>2 oportunidades facturadas<\/small>/);
 });
 
 test('las prioridades distinguen vencidos, hoy y siete días sin incluir negocios cerrados', () => {
@@ -261,27 +262,56 @@ test('el resumen cuenta toda la cartera por las seis etapas del forecast', () =>
     .map(([, stage]) => stage), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
 });
 
-test('el tablero usa la meta general y la meta individual según el alcance', () => {
+test('el panel de forecast calcula indicadores proyectados, facturados, ERP y cumplimiento real según alcance', () => {
   const admin = { rol: 'ADMIN', id: 1 };
-  const executive = { rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', id: 3, nombre: 'Laura', meta: '40000000.00' };
+  const executive = { rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', id: 3, nombre: 'Laura', meta: '40000000.00', venta_total_erp: '30000000.00' };
+  const second = { ...executive, id: 4, nombre: 'Carlos', meta: '60000000.00', venta_total_erp: '20000000.00' };
   const inputs = {
     filters: {}, accounts: [],
-    executives: [executive, { ...executive, id: 4, nombre: 'Carlos', meta: '60000000.00' }], teamGoal: '100000000.00',
-    opportunities: [{ id: 1, asesor_id: 3, creada_por: 3, estado: 'F', valor_estimado: 20000000 }],
+    executives: [executive, second], teamGoal: '100000000.00', teamErpSales: '50000000.00',
+    opportunities: [
+      { id: 1, asesor_id: 3, creada_por: 3, estado: 'ES', valor_estimado: 100000000 },
+      { id: 2, asesor_id: 3, creada_por: 3, estado: 'F', valor_estimado: 20000000 },
+      { id: 3, asesor_id: 3, creada_por: 3, estado: 'GANADA', valor_estimado: 99000000 },
+      { id: 4, asesor_id: 4, creada_por: 4, estado: 'PERDIDA', valor_estimado: 15000000 },
+    ],
   };
   const team = commercialDashboard(admin, inputs);
-  assert.match(team, /<h2>Valor de forecast<\/h2>/);
-  assert.match(team, /Meta del equipo[\s\S]*?\$100\.000\.000/);
-  assert.match(team, /aria-valuetext="20 % de la meta"/);
+  const teamPanel = team.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
+  assert.match(teamPanel, /<h2>Valor de forecast<\/h2>/);
+  assert.match(teamPanel, /Configurar metas/);
+  assert.match(teamPanel, /Forecast activo<\/span><strong>.*?\$100\.000\.000.*?1 oportunidad abierta/);
+  assert.match(teamPanel, /Venta Forecast<\/span><strong>.*?\$20\.000\.000.*?1 oportunidad facturada/);
+  assert.match(teamPanel, /Venta total<\/span><strong>.*?\$50\.000\.000.*?Facturado en ERP/);
+  assert.match(teamPanel, /aria-valuetext="50 % de cumplimiento real"/);
+  assert.match(teamPanel, /<dt>Meta comercial<\/dt><dd>.*?\$100\.000\.000<\/span><\/dd><small>Meta del equipo<\/small>/);
+  assert.match(teamPanel, /<dt>Proyección Forecast<\/dt><dd>.*?\$33\.000\.000<\/span><\/dd>/);
+  assert.match(teamPanel, /<dt>Proyección de cumplimiento<\/dt><dd>.*?33 %<\/span><\/dd>/);
+  assert.match(teamPanel, /<dt>Diferencia de ventas<\/dt><dd>.*?\$30\.000\.000<\/span><\/dd>/);
+  assert.doesNotMatch(teamPanel, /Monto ganado|Cobertura|Prob\. de cierre|Monto perdido/);
   assert.match(team, /<td>\$40\.000\.000<\/td>/);
-  for (const [user, filters, label] of [[admin, { ejecutivo: 3 }, 'Meta del ejecutivo'], [executive, {}, 'Mi meta']]) {
+
+  for (const [user, filters, scopeLabel] of [[admin, { ejecutivo: 3 }, 'Meta del asesor'], [executive, {}, 'Mi meta']]) {
     const individual = commercialDashboard(user, { ...inputs, filters, executives: user === executive ? [executive] : inputs.executives });
-    assert.ok(individual.includes(label));
-    assert.ok(individual.includes(filters.ejecutivo ? '<h2>Forecast - Laura</h2>' : '<h2>Valor de forecast</h2>'));
-    assert.match(individual, /aria-valuetext="50 % de la meta"/);
-    assert.doesNotMatch(individual, /\$100\.000\.000/);
+    const panel = individual.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
+    assert.ok(panel.includes(scopeLabel));
+    assert.ok(panel.includes(filters.ejecutivo ? '<h2>Forecast - Laura</h2>' : '<h2>Valor de forecast</h2>'));
+    assert.match(panel, /Venta total<\/span><strong>.*?\$30\.000\.000/);
+    assert.match(panel, /aria-valuetext="75 % de cumplimiento real"/);
+    assert.match(panel, /<dt>Proyección de cumplimiento<\/dt><dd>.*?82,5 %<\/span><\/dd>/);
+    assert.match(panel, /<dt>Diferencia de ventas<\/dt><dd>.*?\$10\.000\.000<\/span><\/dd>/);
+    assert.doesNotMatch(panel, /\$100\.000\.000<\/span><\/dd>/);
   }
-  const empty = commercialDashboard(admin, { ...inputs, executives: [], teamGoal: null });
-  assert.match(empty, /<dt>Meta del equipo<\/dt><dd>Sin definir<\/dd>/);
-  assert.doesNotMatch(empty, /130\.000\.000|aria-valuetext="0 % de la meta"/);
+
+  const emptyGoal = commercialDashboard(admin, {
+    ...inputs,
+    executives: [{ ...executive, meta: null, venta_total_erp: '5000000.00' }],
+    teamGoal: null,
+    teamErpSales: '5000000.00',
+  });
+  const emptyPanel = emptyGoal.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
+  assert.match(emptyPanel, /<dt>Meta comercial<\/dt><dd>Sin definir<\/dd>/);
+  assert.match(emptyPanel, /<dt>Proyección de cumplimiento<\/dt><dd>—<\/dd>/);
+  assert.match(emptyPanel, /<dt>Diferencia de ventas<\/dt><dd>.*?-\$15\.000\.000<\/span><\/dd>/);
+  assert.doesNotMatch(emptyPanel, /NaN|Infinity|aria-valuetext/);
 });
