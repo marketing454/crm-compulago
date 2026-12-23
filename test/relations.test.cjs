@@ -249,7 +249,9 @@ test('el sidebar agrupa los pipelines plegables y ubica Configuración junto al 
   assert.match(pipelineHtml, /<option value="FORECAST">Forecast<\/option>/);
   assert.match(accountPipeline([]), /<h2[^>]*>Forecast<\/h2>[\s\S]*?Sin cuentas/);
   assert.match(accountPipeline([]), /data-pipeline-summary[^>]*>0 cuentas en 6 etapas/);
-  assert.match(pipelineHtml, /href="\/portal\/oportunidades\?cliente=1"/);
+  assert.doesNotMatch(pipelineHtml, /data-pipeline-tip="Ver (oportunidades|tickets)"/);
+  assert.match(pipelineHtml, /data-pipeline-tip="Ver contactos"/);
+  assert.match(pipelineHtml, /<summary class="pipeline-action" aria-label="Mover cuenta" data-pipeline-tip="Mover cuenta"><svg[^>]*data-icon="ArrowLeftRight"/);
   assert.match(pipelineHtml, /<\/details>\s*<div class="pipeline-card-actions pipeline-account-actions"/);
   assert.match(pipelineHtml, /data-create-opportunity="1"[^>]*aria-controls="quick-opportunity"/);
   assert.match(pipelineHtml, /data-account-move method="post" action="\/app\/cuentas\/estado\/mover"/);

@@ -2217,6 +2217,9 @@ button.pipeline-action {
 .pipeline-account-actions .pipeline-card-move {
   margin-left: 0;
 }
+.pipeline-account-actions .pipeline-card-move[open] > summary {
+  margin-inline-start: auto;
+}
 .pipeline-tooltip {
   position: fixed;
   z-index: 20;

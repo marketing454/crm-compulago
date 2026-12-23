@@ -309,7 +309,7 @@ function pipelineColumn({
 
 function pipelineMove(id: number, origin: unknown, token: string, action: string, options: Record<string, string>, label: string, caption = 'Mover') {
   return `<details class="pipeline-card-move">
-    <summary class="pipeline-action pipeline-move-button" aria-label="${label}" data-pipeline-tip="${label}"><span>${caption}</span>${icon('ArrowLeftRight')}</summary>
+    <summary class="pipeline-action${caption ? ' pipeline-move-button' : ''}" aria-label="${label}" data-pipeline-tip="${label}">${caption ? `<span>${caption}</span>` : ''}${icon('ArrowLeftRight')}</summary>
     <form class="pipeline-move-form" data-account-move method="post" action="${action}">
       ${csrf(token)}<input type="hidden" name="id" value="${id}"><input type="hidden" name="origen" value="${e(origin)}">
       <label>Etapa de destino<select name="estado" required><option value="" disabled selected>Seleccionar</option>${Object.entries(options).map(([key, name]) => `<option value="${e(key)}">${e(name)}</option>`).join('')}</select></label>
@@ -404,7 +404,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
       const manage = !user || canEditCommercialRecord(user, row._agente, row._autor);
       const movable = canMove && (canUseTeamAccounts || manage);
       const move = movable ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
-        moveOptions, 'Cambiar etapa de la cuenta') : '';
+        moveOptions, 'Mover cuenta', '') : '';
       return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'}
         data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
@@ -428,8 +428,6 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
         </details>
         <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
           ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
-          ${canListOpportunities ? pipelineQuickLink('/portal/oportunidades?cliente=' + id, 'Ver oportunidades', 'Target') : ''}
-          ${manage && (!user || canVisitModulePath(user, '/tickets')) ? pipelineQuickLink('/tickets?cliente=' + id, 'Ver tickets', 'Ticket') : ''}
           ${canListOpportunities && (manage || canUseTeamAccounts) ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
             data-create-opportunity="${id}" data-pipeline-tip="Crear oportunidad" aria-haspopup="dialog" aria-controls="quick-opportunity">${icon('Plus')}Crear oportunidad</a>` : ''}
           ${move}
