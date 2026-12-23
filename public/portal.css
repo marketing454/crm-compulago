@@ -2002,9 +2002,14 @@ input[type='search']:focus {
   font-size: 13px;
 }
 .account-stage-stats strong {
+  min-width: 0;
   color: #17362e;
-  font-size: 15px;
+  font-size: 20px;
+  font-weight: 750;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 .account-stage [data-stage-cards] {
   display: grid;
@@ -2070,8 +2075,13 @@ input[type='search']:focus {
 }
 .pipeline-card-identity {
   display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   min-width: 0;
+}
+.pipeline-card-identity > [data-pipeline-card-name] {
+  max-width: 100%;
 }
 .pipeline-card-nit {
   overflow: hidden;
@@ -2181,8 +2191,8 @@ input[type='search']:focus {
   margin-top: 5px;
 }
 .pipeline-card-amount dd {
-  font-size: 18px;
-  font-weight: 750;
+  font-size: 15px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 .pipeline-card-actions {
