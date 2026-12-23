@@ -319,9 +319,9 @@
 .co-forecast :is(small, dt, .co-forecast-amount > span) { color: #bad6cb; }
 .co-forecast-main {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: clamp(14px, 1.5vw, 22px) clamp(16px, 2vw, 28px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: clamp(16px, 1.6vw, 24px) clamp(14px, 1.6vw, 22px);
   flex: 1;
 }
 .co-forecast-amount,
@@ -355,12 +355,13 @@
 }
 .co-projected :is(strong, dd) { color: var(--co-mint); }
 .co-actual :is(strong, dd) { color: #ffffff; }
-.co-negative-diff dd { color: #f6b6be; }
+.co-negative-diff :is(strong, dd) { color: #f6b6be; }
 .co-gauge {
   position: relative;
+  grid-column: 1 / -1;
   width: 100%;
-  max-width: 176px;
-  justify-self: start;
+  max-width: 184px;
+  justify-self: center;
   align-self: center;
 }
 .co-gauge svg { display: block; width: 100%; }
@@ -660,6 +661,7 @@
   .co-priority-controls { order: 1; width: 100%; }
 }
 @media (max-width: 680px) {
+  .co-forecast-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .co-forecast-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .co-forecast-stats dt { min-height: 0; }
 }

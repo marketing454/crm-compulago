@@ -789,7 +789,7 @@ export function commercialDashboard(
       <div class="co-forecast-main">
         <div class="co-forecast-amount co-projected"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'oportunidad abierta', 'oportunidades abiertas')} · Proyectado</small></div>
         <div class="co-forecast-amount co-actual"><span>Venta Forecast</span><strong>${fitValue(money(invoicedForecastValue))}</strong><small>${countLabel(invoiced.length, 'oportunidad facturada', 'oportunidades facturadas')}</small></div>
-        <div class="co-forecast-amount co-actual"><span>Venta total</span><strong>${fitValue(money(erpSalesValue))}</strong><small>${hasErpSales ? 'Facturado en ERP' : 'Sin registro en ERP'}</small></div>
+        <div class="co-forecast-amount co-actual${salesDifference < 0 ? ' co-negative-diff' : ''}"><span>Diferencia de ventas</span><strong>${fitValue(signedMoney(salesDifference))}</strong><small>Venta Total ERP − Venta Forecast</small></div>
         <div class="co-gauge"${realCompliance !== null ? ` role="meter" aria-label="Cumplimiento real" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${formatPct(realCompliance)} de cumplimiento real"` : ''}>
           <svg viewBox="0 0 180 103" aria-hidden="true"><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-track"/><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-fill" pathLength="100" stroke-dasharray="${gaugeValue} 100"/></svg>
           <div><strong>${realCompliance !== null ? fitValue(formatPct(realCompliance)) : '—'}</strong><small>${realCompliance !== null ? 'Cumplimiento real' : 'Meta sin definir'}</small></div>
@@ -799,7 +799,7 @@ export function commercialDashboard(
         <div><dt>Meta comercial</dt><dd>${targetText ? fitValue(targetText) : 'Sin definir'}</dd><small>${targetScopeLabel}</small></div>
         <div class="co-projected"><dt>Proyección Forecast</dt><dd>${fitValue(money(projectedForecast))}</dd><small>33 % proyectado de FA</small></div>
         <div class="co-projected"><dt>Proyección de cumplimiento</dt><dd>${projectedCompliance !== null ? fitValue(formatPct(projectedCompliance)) : '—'}</dd><small>${projectedCompliance !== null ? 'Proyectado vs. meta' : 'Meta sin definir'}</small></div>
-        <div class="co-actual${salesDifference < 0 ? ' co-negative-diff' : ''}"><dt>Diferencia de ventas</dt><dd>${fitValue(signedMoney(salesDifference))}</dd><small>Venta total − Venta Forecast</small></div>
+        <div class="co-actual"><dt>Venta Total ERP</dt><dd>${fitValue(money(erpSalesValue))}</dd><small>${hasErpSales ? 'Facturado en ERP' : 'Sin registro en ERP'}</small></div>
       </dl>
     </article>
     <article class="co-card co-status">

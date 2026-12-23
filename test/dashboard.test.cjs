@@ -288,12 +288,12 @@ test('el panel de forecast calcula indicadores proyectados, facturados, ERP y cu
   assert.match(teamPanel, /Configurar metas/);
   assert.match(teamPanel, /Forecast activo<\/span><strong>.*?\$100\.000\.000.*?1 oportunidad abierta/);
   assert.match(teamPanel, /Venta Forecast<\/span><strong>.*?\$20\.000\.000.*?1 oportunidad facturada/);
-  assert.match(teamPanel, /Venta total<\/span><strong>.*?\$50\.000\.000.*?Facturado en ERP/);
+  assert.match(teamPanel, /Diferencia de ventas<\/span><strong>.*?\$30\.000\.000.*?Venta Total ERP − Venta Forecast/);
   assert.match(teamPanel, /aria-valuetext="50 % de cumplimiento real"/);
   assert.match(teamPanel, /<dt>Meta comercial<\/dt><dd>.*?\$100\.000\.000<\/span><\/dd><small>Meta del equipo<\/small>/);
   assert.match(teamPanel, /<dt>Proyección Forecast<\/dt><dd>.*?\$33\.000\.000<\/span><\/dd>/);
   assert.match(teamPanel, /<dt>Proyección de cumplimiento<\/dt><dd>.*?33 %<\/span><\/dd>/);
-  assert.match(teamPanel, /<dt>Diferencia de ventas<\/dt><dd>.*?\$30\.000\.000<\/span><\/dd>/);
+  assert.match(teamPanel, /<dt>Venta Total ERP<\/dt><dd>.*?\$50\.000\.000<\/span><\/dd><small>Facturado en ERP<\/small>/);
   assert.doesNotMatch(teamPanel, /Monto ganado|Cobertura|Prob\. de cierre|Monto perdido/);
   assert.match(team, /<td>\$40\.000\.000<\/td>/);
 
@@ -302,10 +302,10 @@ test('el panel de forecast calcula indicadores proyectados, facturados, ERP y cu
     const panel = individual.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
     assert.ok(panel.includes(scopeLabel));
     assert.ok(panel.includes(filters.ejecutivo ? '<h2>Forecast - Laura</h2>' : '<h2>Valor de forecast</h2>'));
-    assert.match(panel, /Venta total<\/span><strong>.*?\$30\.000\.000/);
+    assert.match(panel, /<dt>Venta Total ERP<\/dt><dd>.*?\$30\.000\.000<\/span><\/dd>/);
     assert.match(panel, /aria-valuetext="75 % de cumplimiento real"/);
     assert.match(panel, /<dt>Proyección de cumplimiento<\/dt><dd>.*?82,5 %<\/span><\/dd>/);
-    assert.match(panel, /<dt>Diferencia de ventas<\/dt><dd>.*?\$10\.000\.000<\/span><\/dd>/);
+    assert.match(panel, /Diferencia de ventas<\/span><strong>.*?\$10\.000\.000/);
     assert.doesNotMatch(panel, /\$100\.000\.000<\/span><\/dd>/);
   }
 
@@ -318,6 +318,6 @@ test('el panel de forecast calcula indicadores proyectados, facturados, ERP y cu
   const emptyPanel = emptyGoal.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
   assert.match(emptyPanel, /<dt>Meta comercial<\/dt><dd>Sin definir<\/dd>/);
   assert.match(emptyPanel, /<dt>Proyección de cumplimiento<\/dt><dd>—<\/dd>/);
-  assert.match(emptyPanel, /<dt>Diferencia de ventas<\/dt><dd>.*?-\$15\.000\.000<\/span><\/dd>/);
+  assert.match(emptyPanel, /Diferencia de ventas<\/span><strong>.*?-\$15\.000\.000/);
   assert.doesNotMatch(emptyPanel, /NaN|Infinity|aria-valuetext/);
 });
