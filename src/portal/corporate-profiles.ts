@@ -29,9 +29,13 @@ export function corporateAccessRole(profile: CorporateProfile) {
   return profile === 'SUPERADMIN' ? 'ADMIN' : 'SOPORTE';
 }
 
+export function mustAssignCommercialExecutive(user: StaffAccess) {
+  return user.rol === 'SOPORTE' &&
+    (user.perfil_corporativo === 'JEFE' || user.perfil_corporativo === 'LIDER_CORPORATIVO');
+}
+
 export function canViewCommercialTeam(user: StaffAccess) {
-  return user.rol === 'ADMIN' || (user.rol === 'SOPORTE' &&
-    (user.perfil_corporativo === 'JEFE' || user.perfil_corporativo === 'LIDER_CORPORATIVO'));
+  return user.rol === 'ADMIN' || mustAssignCommercialExecutive(user);
 }
 
 export function canManageCommercialGoals(user: StaffAccess) {
@@ -51,30 +55,40 @@ export function canCreateCommercialAccount(user: StaffAccess) {
   return canViewCommercialTeam(user) || isCommercialExecutive(user);
 }
 
-export function commercialAccountOwnerColumn(user: StaffAccess) {
-  return isCommercialExecutive(user) ? 'cuenta_creada_por' : 'agente_id';
+export function commercialAccountOwnerSql(user: StaffAccess, alias = '') {
+  const prefix = alias ? alias + '.' : '';
+  const advisor = prefix + 'agente_id';
+  return isCommercialExecutive(user)
+    ? `CASE WHEN ${prefix}asignada_por_equipo=1 THEN ${advisor} ELSE ${prefix}cuenta_creada_por END`
+    : advisor;
+}
+
+export function commercialAccountOwnerId(user: StaffAccess, advisor: unknown, creator: unknown, assignedByTeam: unknown) {
+  return isCommercialExecutive(user) && !assignedByTeam ? creator : advisor;
 }
 
 export const pendingStoreOpportunitySql = "o.asesor_id IS NULL AND NULLIF(o.tienda,'') IS NOT NULL";
 export const executiveOpportunitySql = `NOT (${pendingStoreOpportunitySql})`;
+export const delegatedOpportunitySql = "(o.asignada_por_equipo=1 OR NULLIF(o.tienda,'') IS NOT NULL)";
+export const corporateExecutivesSql = "rol='SOPORTE' AND perfil_corporativo='EJECUTIVO_CORP'";
 
 export function commercialOpportunityOwnerSql(user: StaffAccess) {
   return isCommercialExecutive(user)
-    ? "CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN o.asesor_id ELSE o.creada_por END"
+    ? `CASE WHEN ${delegatedOpportunitySql} THEN o.asesor_id ELSE o.creada_por END`
     : 'o.asesor_id';
 }
 
-export function commercialOpportunityOwnerId(user: StaffAccess, advisor: unknown, creator: unknown, store: unknown) {
-  return isCommercialExecutive(user) && !store ? creator : advisor;
+export function commercialOpportunityOwnerId(user: StaffAccess, advisor: unknown, creator: unknown, store: unknown, assignedByTeam?: unknown) {
+  return isCommercialExecutive(user) && !store && !assignedByTeam ? creator : advisor;
 }
 
-export function canEditCommercialOpportunity(user: StaffAccess & { id: number }, advisor: unknown, creator: unknown, store: unknown) {
-  return canEditCommercialRecord(user, advisor, store ? advisor : creator);
+export function canEditCommercialOpportunity(user: StaffAccess & { id: number }, advisor: unknown, creator: unknown, store: unknown, assignedByTeam?: unknown) {
+  return canEditCommercialRecord(user, advisor, creator, store || assignedByTeam);
 }
 
-export function canEditCommercialRecord(user: StaffAccess & { id: number }, ownerId: unknown, creatorId?: unknown) {
+export function canEditCommercialRecord(user: StaffAccess & { id: number }, ownerId: unknown, creatorId?: unknown, assignedByTeam?: unknown) {
   return user.rol === 'ADMIN' || (user.rol === 'SOPORTE' &&
-    user.id === Number(isCommercialExecutive(user) ? creatorId : ownerId));
+    user.id === Number(commercialAccountOwnerId(user, ownerId, creatorId, assignedByTeam)));
 }
 
 export function staffProfileLabel(role: unknown, profile?: unknown) {

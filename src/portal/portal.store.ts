@@ -12,7 +12,7 @@ import { accountDocument, invalidAccountDocumentFields, validContactPhone } from
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount, validOpportunityDate } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, type ManagedCorporateProfile } from './corporate-profiles';
+import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerId, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
 
 export interface User extends RowDataPacket {
@@ -102,7 +102,8 @@ export class PortalStore implements OnApplicationShutdown {
     );
     if (!optionalClosing) throw new Error('Aplica cierre-opcional-oportunidades.sql para permitir oportunidades sin fecha de cierre.');
     await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
-    await this.query('SELECT destinatario_id,monto FROM crm_metas_comerciales LIMIT 0');
+    await this.query('SELECT destinatario_id,monto,venta_total_erp FROM crm_metas_comerciales LIMIT 0');
+    await this.query('SELECT u.asignada_por_equipo,o.asignada_por_equipo FROM usuarios u JOIN oportunidades o LIMIT 0');
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -133,13 +134,13 @@ export class PortalStore implements OnApplicationShutdown {
 
   async commercialGoals(user: User) {
     if (!canManageCommercialGoals(user)) throw new OperationError('Tu perfil no puede administrar metas.');
-    const executives = await this.query(`SELECT u.id,u.nombre,m.monto,SUM(m.monto) OVER () meta_equipo
+    const executives = await this.query(`SELECT u.id,u.nombre,m.monto,m.venta_total_erp,SUM(m.monto) OVER () meta_equipo
       FROM usuarios u LEFT JOIN crm_metas_comerciales m ON m.destinatario_id=u.id AND m.destinatario_id>0
       WHERE u.rol='SOPORTE' AND u.perfil_corporativo='EJECUTIVO_CORP' ORDER BY u.nombre,u.id`);
     return { team: executives[0]?.meta_equipo ?? null, executives };
   }
 
-  saveCommercialGoal(user: User, recipient: number, input: string, ip: string) {
+  saveCommercialGoal(user: User, recipient: number, input: string, ip: string, erpInput?: string) {
     if (!canManageCommercialGoals(user)) throw new OperationError('Tu perfil no puede administrar metas.');
     if (!Number.isSafeInteger(recipient) || recipient <= 0) {
       throw new OperationError('Selecciona un ejecutivo corporativo. La meta del equipo se calcula automáticamente.');
@@ -149,22 +150,31 @@ export class PortalStore implements OnApplicationShutdown {
     if (amount === undefined || (amount !== null && Number(amount) <= 0)) {
       throw new OperationError('Ingresa una meta mayor que cero en pesos colombianos, con hasta dos decimales.');
     }
+    const erpValue = erpInput?.trim();
+    const erpAmount = erpValue ? parseOpportunityAmount(erpValue) : null;
+    if (erpAmount === undefined) {
+      throw new OperationError('Ingresa la Venta Total ERP en pesos colombianos, con hasta dos decimales.');
+    }
     return this.transaction(async (db) => {
       const [[executive]] = await db.execute<RowDataPacket[]>(
-        "SELECT id FROM usuarios WHERE id=? AND rol='SOPORTE' AND perfil_corporativo='EJECUTIVO_CORP' FOR UPDATE", [recipient],
+        `SELECT id FROM usuarios WHERE id=? AND ${corporateExecutivesSql} FOR UPDATE`, [recipient],
       );
       if (!executive) throw new OperationError('Este usuario ya no pertenece a los ejecutivos corporativos.');
-      if (amount === null) {
-        await db.execute('DELETE FROM crm_metas_comerciales WHERE destinatario_id=?', [recipient]);
-      } else {
+      if (erpInput === undefined) {
         await db.execute(
           `INSERT INTO crm_metas_comerciales(destinatario_id,monto) VALUES(?,?)
            ON DUPLICATE KEY UPDATE monto=VALUES(monto)`,
           [recipient, amount],
         );
+      } else {
+        await db.execute(
+          `INSERT INTO crm_metas_comerciales(destinatario_id,monto,venta_total_erp) VALUES(?,?,?)
+           ON DUPLICATE KEY UPDATE monto=VALUES(monto),venta_total_erp=VALUES(venta_total_erp)`,
+          [recipient, amount, erpAmount],
+        );
       }
       await db.execute('INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
-        [user.id, 'META_COMERCIAL', `${amount === null ? 'Quitó' : 'Actualizó'} la meta del ejecutivo #${recipient}`, ip]);
+        [user.id, 'META_COMERCIAL', `Actualizó ${erpInput === undefined ? 'la meta' : 'la meta y la Venta Total ERP'} del ejecutivo #${recipient}`, ip]);
     });
   }
 
@@ -221,9 +231,9 @@ export class PortalStore implements OnApplicationShutdown {
     if (!Number.isSafeInteger(id) || id <= 0) return;
     const unrestricted = user.rol === 'ADMIN' || (includeTeam && canViewCommercialTeam(user));
     const [customer] = await this.query<User>(
-      `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,c.cuenta_creada_por,a.nombre agente,d.nombre departamento
+      `SELECT c.id,c.nombre,c.nombre_empresa,c.tipo_empresa,c.segmento_vertical,c.fuente_contacto,c.tipo_cuenta,c.etiquetas,c.email,c.telefono,c.tax_id,c.rol,c.nivel,c.nivel_proyectado,c.agente_id,c.cuenta_creada_por,c.asignada_por_equipo,a.nombre agente,d.nombre departamento
     FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id LEFT JOIN departamentos d ON d.id=a.departamento_id
-    WHERE c.rol='CLIENTE' AND c.id=? ${unrestricted ? '' : user.rol === 'SOPORTE' ? 'AND c.' + commercialAccountOwnerColumn(user) + '=?' : 'AND c.id=?'}`,
+    WHERE c.rol='CLIENTE' AND c.id=? ${unrestricted ? '' : user.rol === 'SOPORTE' ? 'AND ' + commercialAccountOwnerSql(user, 'c') + '=?' : 'AND c.id=?'}`,
       unrestricted ? [id] : [id, user.id],
     );
     return customer;
@@ -239,11 +249,11 @@ export class PortalStore implements OnApplicationShutdown {
   accountPipeline(user: User) {
     const unrestricted = canViewCommercialTeam(user);
     return this.query(
-      `SELECT c.id _id,c.agente_id _agente,c.cuenta_creada_por _autor,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
+      `SELECT c.id _id,c.agente_id _agente,c.cuenta_creada_por _autor,c.asignada_por_equipo _asignada_equipo,c.nombre Cuenta,c.nombre_empresa Empresa,c.tax_id NIT,
         c.segmento_vertical Segmento,c.tipo_empresa Tipo,c.tipo_cuenta \`Estado de cuenta\`,a.nombre Agente
       FROM usuarios c
       LEFT JOIN usuarios a ON a.id=c.agente_id
-      WHERE c.rol='CLIENTE'${unrestricted ? '' : ' AND c.' + commercialAccountOwnerColumn(user) + '=?'}
+      WHERE c.rol='CLIENTE'${unrestricted ? '' : ' AND ' + commercialAccountOwnerSql(user, 'c') + '=?'}
       ORDER BY c.nombre,c.id`,
       unrestricted ? [] : [user.id],
     );
@@ -354,7 +364,7 @@ export class PortalStore implements OnApplicationShutdown {
       const team = canViewCommercialTeam(user);
       const [[account]] = await db.execute<RowDataPacket[]>(
         "SELECT tipo_cuenta FROM usuarios WHERE id=? AND rol='CLIENTE'" +
-          (team ? '' : ' AND ' + commercialAccountOwnerColumn(user) + '=?') + ' FOR UPDATE',
+          (team ? '' : ' AND ' + commercialAccountOwnerSql(user) + '=?') + ' FOR UPDATE',
         team ? [accountId] : [accountId, user.id],
       );
       if (!account) return 'missing';
@@ -433,11 +443,11 @@ export class PortalStore implements OnApplicationShutdown {
   async lookupAccountDocument(user: User, document: string) {
     const team = canViewCommercialTeam(user);
     const [account] = await this.query(
-      "SELECT id,tax_id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,agente_id,cuenta_creada_por FROM usuarios WHERE documento_cuenta=?",
+      "SELECT id,tax_id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,agente_id,cuenta_creada_por,asignada_por_equipo FROM usuarios WHERE documento_cuenta=?",
       [document],
     );
     if (account) {
-      if (!team && Number(account[commercialAccountOwnerColumn(user)]) !== user.id) return { kind: 'restricted' };
+      if (!team && Number(commercialAccountOwnerId(user, account.agente_id, account.cuenta_creada_por, account.asignada_por_equipo)) !== user.id) return { kind: 'restricted' };
       return { kind: 'account', id: account.id, name: account.nombre, nit: account.tax_id, document: accountDocument(account.tax_id) };
     }
 
@@ -446,7 +456,7 @@ export class PortalStore implements OnApplicationShutdown {
         ' AND ' + executiveOpportunitySql +
         (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') +
         (isCommercialExecutive(user)
-          ? ' AND EXISTS (SELECT 1 FROM usuarios c WHERE c.id=o.cliente_id AND c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user) + ')'
+          ? ' AND EXISTS (SELECT 1 FROM usuarios c WHERE c.id=o.cliente_id AND (' + commercialAccountOwnerSql(user, 'c') + ')=(' + commercialOpportunityOwnerSql(user) + '))'
           : '') + ' ORDER BY actualizado_en DESC,id DESC LIMIT 1',
       team ? [document] : [document, user.id],
     );
@@ -541,7 +551,7 @@ export class PortalStore implements OnApplicationShutdown {
       extraArgs.push(filter.departamento);
     }
     return this.query<Ticket>(
-      `SELECT t.*,c.nombre cliente,c.agente_id asesor,c.cuenta_creada_por,c.nivel,a.nombre agente,d.nombre departamento
+      `SELECT t.*,c.nombre cliente,c.agente_id asesor,c.cuenta_creada_por,c.asignada_por_equipo,c.nivel,a.nombre agente,d.nombre departamento
       FROM tickets t JOIN usuarios c ON c.id=t.usuario_id
       LEFT JOIN usuarios a ON a.id=t.soporte_id LEFT JOIN departamentos d ON d.id=t.departamento_id
       WHERE ${scope.where} ${extraWhere.length ? 'AND ' + extraWhere.join(' AND ') : ''}
@@ -739,7 +749,7 @@ export class PortalStore implements OnApplicationShutdown {
     const acctWhere = ["rol='CLIENTE'"];
     const acctArgs: (number | string)[] = [];
     if (execId) {
-      acctWhere.push(commercialAccountOwnerColumn(user) + '=?');
+      acctWhere.push(commercialAccountOwnerSql(user) + '=?');
       acctArgs.push(execId);
     }
     if (filters.categoria) {
@@ -749,7 +759,7 @@ export class PortalStore implements OnApplicationShutdown {
 
     const [opportunities, accounts, executives] = await Promise.all([
       canSeeOpportunities(user) ? this.query<RowDataPacket>(
-        `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,
+        `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,o.asignada_por_equipo,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
           o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.numero_factura,
           DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
@@ -765,7 +775,7 @@ export class PortalStore implements OnApplicationShutdown {
         opArgs,
       ) : [],
       canSeeAccounts(user) ? this.query<RowDataPacket>(
-        `SELECT id,agente_id,cuenta_creada_por,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
+        `SELECT id,agente_id,cuenta_creada_por,asignada_por_equipo,segmento_vertical,tipo_cuenta,fuente_contacto FROM usuarios WHERE ${acctWhere.join(' AND ')}`,
         acctArgs,
       ) : [],
       this.query<RowDataPacket>(
@@ -795,7 +805,7 @@ export class PortalStore implements OnApplicationShutdown {
         ? []
         : this.query<RowDataPacket>(
             "SELECT nivel,COUNT(*) total FROM usuarios WHERE rol='CLIENTE'" +
-              (support ? ' AND ' + commercialAccountOwnerColumn(user) + '=?' : '') +
+              (support ? ' AND ' + commercialAccountOwnerSql(user) + '=?' : '') +
               ' GROUP BY nivel',
             support ? [user.id] : [],
           ),

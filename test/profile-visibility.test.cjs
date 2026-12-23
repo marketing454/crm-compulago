@@ -84,11 +84,12 @@ test('Metas comerciales solo se muestra a quienes administran el equipo y acepta
     assert.equal(canVisitModulePath(user, '/metas-comerciales'), false);
     assert.equal(visibleModuleGroups(user).some(({ key }) => key === 'metas'), false);
   }
-  const html = commercialGoalForm('test', { team: '530000000.50', executives: [{ id: 5, nombre: 'Ana', monto: '40000000.50' }] });
+  const html = commercialGoalForm('test', { team: '530000000.50', executives: [{ id: 5, nombre: 'Ana', monto: '40000000.50', venta_total_erp: '12345678.90' }] });
   const general = html.match(/aria-labelledby="team-goal-title"([\s\S]*?)<\/section>/)[1];
   assert.match(general, /\$530\.000\.000,5/);
   assert.doesNotMatch(general, /<form|<input|<button/);
   assert.match(html, /id="meta-5"[\s\S]*?40\.000\.000,50/);
+  assert.match(html, /Venta Total ERP \(COP\)<input[^>]*name="venta_total_erp" value="12\.345\.678,90"/);
   const store = Object.create(PortalStore.prototype);
   const writes = [];
   store.transaction = async (work) => work({ execute: async (sql, params) => {
@@ -101,6 +102,10 @@ test('Metas comerciales solo se muestra a quienes administran el equipo y acepta
   await assert.rejects(store.saveCommercialGoal(admin, 6, '500', '127.0.0.1'), /ya no pertenece/);
   await store.saveCommercialGoal(admin, 5, '40.000.000,50', '127.0.0.1');
   assert.deepEqual(writes.find(({ sql }) => sql.startsWith('INSERT INTO crm_metas_comerciales')).params, [5, '40000000.50']);
-  await store.saveCommercialGoal(admin, 5, '', '127.0.0.1');
-  assert.deepEqual(writes.find(({ sql }) => sql.startsWith('DELETE FROM crm_metas_comerciales')).params, [5]);
+  await store.saveCommercialGoal(managers[2], 5, '', '127.0.0.1', '12.345.678,90');
+  assert.deepEqual(writes.find(({ sql }) => sql.includes('INSERT INTO crm_metas_comerciales(destinatario_id,monto,venta_total_erp)')).params,
+    [5, null, '12345678.90']);
+  await store.saveCommercialGoal(managers[2], 5, '500', '127.0.0.1', '');
+  assert.deepEqual(writes.at(-2).params, [5, '500', null]);
+  assert.throws(() => store.saveCommercialGoal(managers[2], 5, '500', '127.0.0.1', '-1'), /Venta Total ERP/);
 });

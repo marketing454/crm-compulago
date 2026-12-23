@@ -1,6 +1,6 @@
 import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
+import { canViewCommercialTeam, commercialAccountOwnerSql, commercialOpportunityOwnerSql, delegatedOpportunitySql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
 import { canVisitModulePath } from './module-access';
 import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
@@ -285,10 +285,10 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_cor
 export function commercialOpportunityAccount(user: Pick<User, 'rol' | 'perfil_corporativo'>) {
   const personal = isCommercialExecutive(user);
   return {
-    join: 'LEFT JOIN usuarios c ON c.id=o.cliente_id' + (personal ? ' AND c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user) : ''),
-    name: personal ? "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN o.razon_social ELSE 'Cuenta fuera de tu cartera' END)"
+    join: 'LEFT JOIN usuarios c ON c.id=o.cliente_id' + (personal ? ' AND (' + commercialAccountOwnerSql(user, 'c') + ')=(' + commercialOpportunityOwnerSql(user) + ')' : ''),
+    name: personal ? `COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,CASE WHEN ${delegatedOpportunitySql} THEN o.razon_social ELSE 'Cuenta fuera de tu cartera' END)`
       : "COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social)",
-    nit: personal ? "COALESCE(c.tax_id,CASE WHEN NULLIF(o.tienda,'') IS NOT NULL THEN NULLIF(o.nit_cc,'') END)"
+    nit: personal ? `COALESCE(c.tax_id,CASE WHEN ${delegatedOpportunitySql} THEN NULLIF(o.nit_cc,'') END)`
       : "COALESCE(c.tax_id,NULLIF(o.nit_cc,''))",
   };
 }
@@ -304,7 +304,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
     const where = ["rol='CLIENTE'"];
     const params: (number | string)[] = [];
     if (!team) {
-      where.push(commercialAccountOwnerColumn(user) + '=?');
+      where.push(commercialAccountOwnerSql(user) + '=?');
       params.push(user.id);
     } else if (filter.agente) {
       where.push('agente_id=?');
@@ -347,7 +347,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
       title: 'Oportunidades',
       icon: 'Target',
       sql:
-        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,o.creada_por _autor,o.tienda _tienda,${opportunityAge} _dias,o.id ID,
+        `SELECT o.id _id,c.id _cliente,o.asesor_id _agente,o.creada_por _autor,o.tienda _tienda,o.asignada_por_equipo _asignada_equipo,${opportunityAge} _dias,o.id ID,
           ${account.nit} NIT,${account.name} Cuenta,
           o.valor_estimado Valor,DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') \`Fecha de creación\`,
           o.estado Estado,o.lineas_solucion Soluciones,o.descripcion Descripción,o.fecha_cierre \`Fecha estimada de cierre\`,
@@ -363,7 +363,7 @@ export function sections(user: User, filter: SectionFilter = {}) {
     sections.registros = {
       title: 'Solicitudes de acceso',
       icon: 'UserPlus',
-      sql: `SELECT (SELECT u.id FROM usuarios u WHERE u.email=r.email AND u.rol='CLIENTE' AND u.${commercialAccountOwnerColumn(user)}=? LIMIT 1) _cliente,r.nombre_empresa Empresa,r.email Correo,r.rol_solicitado Perfil,r.estado Estado FROM solicitudes_registro r WHERE r.solicitante_id=? ORDER BY r.id DESC`,
+      sql: `SELECT (SELECT u.id FROM usuarios u WHERE u.email=r.email AND u.rol='CLIENTE' AND ${commercialAccountOwnerSql(user, 'u')}=? LIMIT 1) _cliente,r.nombre_empresa Empresa,r.email Correo,r.rol_solicitado Perfil,r.estado Estado FROM solicitudes_registro r WHERE r.solicitante_id=? ORDER BY r.id DESC`,
       params: [user.id, user.id],
     };
   }

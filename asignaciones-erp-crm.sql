@@ -1,0 +1,9 @@
+ALTER TABLE usuarios
+  ADD COLUMN IF NOT EXISTS asignada_por_equipo TINYINT(1) NOT NULL DEFAULT 0;
+
+ALTER TABLE oportunidades
+  ADD COLUMN IF NOT EXISTS asignada_por_equipo TINYINT(1) NOT NULL DEFAULT 0;
+
+ALTER TABLE crm_metas_comerciales
+  MODIFY COLUMN monto DECIMAL(15,2) NULL,
+  ADD COLUMN IF NOT EXISTS venta_total_erp DECIMAL(15,2) NULL;

@@ -87,7 +87,7 @@ export function conversation(
       ? `<form method="post" enctype="multipart/form-data" class="card fields" id="reply">${csrf(token)}<h2>Actualizar ticket</h2>${quick}<label>Seguimiento<textarea name="contenido" maxlength="8000" ${staff ? '' : 'required'}></textarea></label>${upload}${status}<button>Actualizar ticket</button></form>`
       : '<p class="notice">Ticket finalizado. El historial sigue disponible.</p>';
   const canViewCommercial = user.rol === 'CLIENTE' ? ticket.usuario_id === user.id
-    : canEditCommercialRecord(user, ticket.asesor, ticket.cuenta_creada_por);
+    : canEditCommercialRecord(user, ticket.asesor, ticket.cuenta_creada_por, ticket.asignada_por_equipo);
   const relationLinks = canViewCommercial && canSeeAccounts(user)
     ? `<div class="row relation"><a href="/clientes/${Number(ticket.usuario_id)}">${isPlpHibernating() ? 'Ficha de cuenta' : 'Ficha VIP'}</a><a href="/tickets?cliente=${Number(ticket.usuario_id)}">Sus tickets</a></div>`
     : '';

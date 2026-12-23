@@ -5,7 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Ticket, User } from './portal.store';
 import { categories, states, isClosed } from './sections';
 import { OperationError } from './operations';
-import { isCommercialExecutive } from './corporate-profiles';
+import { commercialAccountOwnerSql, isCommercialExecutive } from './corporate-profiles';
 
 export const targets = ['Técnico', 'Garantía', 'Fábrica'];
 export const maxFile = 5 * 1024 * 1024;
@@ -59,7 +59,7 @@ export function ticketScope(user: User) {
   if (user.rol === 'SOPORTE') {
     const where = '(t.soporte_id=? OR c.agente_id=? OR t.soporte_id IS NULL)';
     return isCommercialExecutive(user)
-      ? { where: where + ' AND c.cuenta_creada_por=?', args: [user.id, user.id, user.id] }
+      ? { where: where + ' AND ' + commercialAccountOwnerSql(user, 'c') + '=?', args: [user.id, user.id, user.id] }
       : { where, args: [user.id, user.id] };
   }
   return { where: 't.usuario_id=?', args: [user.id] };
@@ -157,7 +157,7 @@ export async function updateTicket(
       const client = await get(
         "SELECT c.id,c.agente_id,a.departamento_id FROM usuarios c LEFT JOIN usuarios a ON a.id=c.agente_id AND a.rol='SOPORTE' WHERE c.id=? AND c.rol='CLIENTE'" +
           (admin ? '' : ' AND c.agente_id=?') +
-          (executive ? ' AND c.cuenta_creada_por=?' : '') +
+          (executive ? ' AND ' + commercialAccountOwnerSql(user, 'c') + '=?' : '') +
           ' FOR UPDATE',
         [clientId, ...(admin ? [] : [user.id]), ...(executive ? [user.id] : [])],
       );

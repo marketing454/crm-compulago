@@ -1,13 +1,13 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { modulePage, pipelineAccountDialogs } = require('../dist/portal/forms');
+const { corporateAssignmentOptions, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog } = require('../dist/portal/forms');
 const { operate } = require('../dist/portal/operations');
 const { opportunityToday } = require('../dist/portal/opportunities');
 const { PortalStore } = require('../dist/portal/portal.store');
 const { accountPipeline, commercialDashboard, forecastPipeline } = require('../dist/portal/portal.views');
 const { sections } = require('../dist/portal/sections');
 const { ticketScope } = require('../dist/portal/ticket-actions');
-const { executiveOpportunitySql, commercialOpportunityOwnerSql } = require('../dist/portal/corporate-profiles');
+const { executiveOpportunitySql, commercialOpportunityOwnerSql, commercialAccountOwnerSql } = require('../dist/portal/corporate-profiles');
 
 const leaders = ['JEFE', 'LIDER_CORPORATIVO'];
 const executives = ['EJECUTIVO_CORP', 'EJECUTIVO_B2B_STORE'];
@@ -153,7 +153,7 @@ test('los movimientos conservan el alcance por autor y validan Apertura en el se
     const opportunity = calls.find(({ sql }) => sql.startsWith('SELECT estado'));
     assert.deepEqual(account.params, team ? [30] : [30, user.id]);
     assert.deepEqual(opportunity.params, team ? [30] : [30, user.id]);
-    assert.equal(account.sql.includes('AND cuenta_creada_por=?'), !team);
+    assert.equal(account.sql.includes('AND ' + commercialAccountOwnerSql(user) + '=?'), !team);
     assert.equal(opportunity.sql.includes('AND ' + commercialOpportunityOwnerSql(user) + '=?'), !team);
   }
 });
@@ -203,7 +203,7 @@ test('los perfiles corporativos pueden crear desde los formularios y el embudo',
     } };
     const account = await modulePage(store, user, 'clientes', 'Cuentas', [], 'tok', { nuevo: '1' });
     assert.match(account, /<h1>Crear cuenta<\/h1>/);
-    assert.match(account, /name="asignado" value="María" disabled/);
+    assert.match(account, leaders.includes(role) ? /name="asignado" required/ : /name="asignado" value="María" disabled/);
     const pipeline = accountPipeline([{ _id: 42, _agente: 99, _autor: 7, Cuenta: 'Cuenta visible' }], false, 'tok', user);
     assert.match(pipeline, /class="pipeline-tool pipeline-create-account"/);
     assert.match(pipeline, /data-create-opportunity="42"/);
@@ -211,12 +211,16 @@ test('los perfiles corporativos pueden crear desde los formularios y el embudo',
     const opportunity = await modulePage(store, user, 'oportunidades', 'Oportunidades', [], 'tok', { nuevo: '1' });
     assert.match(opportunity, /data-open-quick-account/);
     assert.match(opportunity, /Crear y asociar/);
-    assert.equal(queries.length, 1);
+    const accountPicker = queries.find(({ sql }) => sql.includes("rol='CLIENTE'"));
     if (executives.includes(role)) {
-      assert.match(queries[0].sql, /AND cuenta_creada_por=\?/);
-      assert.deepEqual(queries[0].params, [user.id]);
+      assert.ok(accountPicker.sql.includes('AND ' + commercialAccountOwnerSql(user) + '=?'));
+      assert.deepEqual(accountPicker.params, [user.id]);
     } else {
-      assert.doesNotMatch(queries[0].sql, /AND (agente_id|cuenta_creada_por)=\?/);
+      assert.doesNotMatch(accountPicker.sql, /AND (agente_id|cuenta_creada_por)=\?/);
+      assert.ok(queries.some(({ sql }) => sql.includes("perfil_corporativo='EJECUTIVO_CORP'")));
+      assert.match(opportunity, /name="asignado" required/);
+      const advisors = await corporateAssignmentOptions(store, user);
+      assert.match(pipelineOpportunityDialog('tok', advisors), /name="asignado" required/);
     }
   }
 });
@@ -226,6 +230,7 @@ test('el guardado registra el autor y controla la cuenta asociada desde el servi
   let linked = { id: 42, agente_id: 99, cuenta_creada_por: 99, nombre: 'Cuenta', tax_id: '900123456' };
   const db = { execute: async (sql, params) => {
     if (sql.startsWith('SELECT id,agente_id,cuenta_creada_por')) return [[linked]];
+    if (sql.includes("perfil_corporativo='EJECUTIVO_CORP'")) return [params[0] === 99 ? [{ id: 99 }] : []];
     writes.push({ sql, params });
     return [{ insertId: 42 }];
   } };
@@ -235,8 +240,9 @@ test('el guardado registra el autor y controla la cuenta asociada desde el servi
     await operate(db, user, 'clientes', { ...accountForm, asignado: '99', cuenta_creada_por: '99', email: 'externo@example.test' }, '127.0.0.1');
     assert.match(writes[0].sql, /cuenta_creada_por/);
     assert.equal(writes[0].params[1], null);
-    assert.equal(writes[0].params[3], user.id);
+    assert.equal(writes[0].params[3], leaders.includes(role) ? 99 : user.id);
     assert.equal(writes[0].params[11], user.id);
+    assert.equal(writes[0].params.at(-1), Number(leaders.includes(role)));
     await assert.rejects(operate(db, user, 'clientes', { ...accountForm, id: '42' }, '127.0.0.1'), /No tienes permiso/);
 
     linked = { ...linked, agente_id: user.id, cuenta_creada_por: 99 };
@@ -245,10 +251,18 @@ test('el guardado registra el autor y controla la cuenta asociada desde el servi
       linked = { ...linked, agente_id: 99, cuenta_creada_por: user.id };
     }
     writes.length = 0;
-    await operate(db, user, 'oportunidades', { ...opportunityForm, creada_por: '99' }, '127.0.0.1');
+    if (leaders.includes(role)) {
+      for (const invalid of ['', String(user.id), '98']) {
+        await assert.rejects(operate(db, user, 'clientes', { ...accountForm, asignado: invalid }, '127.0.0.1'), /Selecciona un ejecutivo corporativo/);
+        await assert.rejects(operate(db, user, 'oportunidades', { ...opportunityForm, asignado: invalid }, '127.0.0.1'), /Selecciona un ejecutivo corporativo/);
+      }
+      assert.equal(writes.length, 0);
+    }
+    await operate(db, user, 'oportunidades', { ...opportunityForm, asignado: '99', creada_por: '99' }, '127.0.0.1');
     assert.match(writes[0].sql, /asesor_id,creada_por/);
     const b2bStore = role === 'EJECUTIVO_B2B_STORE';
-    assert.deepEqual(writes[0].params.slice(-4), [b2bStore ? null : user.id, user.id, b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null]);
+    assert.deepEqual(writes[0].params.slice(-5), [leaders.includes(role) ? 99 : b2bStore ? null : user.id, user.id,
+      b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null, Number(leaders.includes(role))]);
   }
   await assert.rejects(operate(db, { id: 10, rol: 'CLIENTE' }, 'clientes', accountForm, '127.0.0.1'), /No tienes permiso/);
 });
@@ -288,11 +302,11 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
     const user = profile(role);
     const filters = { agente: 99 };
     const lists = sections(user, filters);
-    assert.match(ticketScope(user).where, /AND c.cuenta_creada_por=\?/);
+    assert.ok(ticketScope(user).where.includes('AND ' + commercialAccountOwnerSql(user, 'c') + '=?'));
     assert.deepEqual(ticketScope(user).args, [user.id, user.id, user.id]);
-    assert.match(lists.clientes.sql, /WHERE rol='CLIENTE' AND cuenta_creada_por=\?/);
+    assert.ok(lists.clientes.sql.includes("WHERE rol='CLIENTE' AND " + commercialAccountOwnerSql(user) + '=?'));
     assert.deepEqual(lists.clientes.params, [user.id]);
-    assert.ok(lists.oportunidades.sql.includes('c.cuenta_creada_por=' + commercialOpportunityOwnerSql(user)));
+    assert.ok(lists.oportunidades.sql.includes('(' + commercialAccountOwnerSql(user, 'c') + ')=(' + commercialOpportunityOwnerSql(user) + ')'));
     assert.ok(lists.oportunidades.sql.includes('WHERE ' + executiveOpportunitySql + ' AND ' + commercialOpportunityOwnerSql(user) + '=?'));
     assert.deepEqual(lists.oportunidades.params, [user.id]);
 
@@ -309,15 +323,15 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
     await store.customer(user, 41, true);
     assert.deepEqual(await store.lookupAccountDocument(user, '900123456'), { kind: 'restricted' });
     assert.equal(queries.length, 3);
-    assert.match(queries[0].sql, /AND c.cuenta_creada_por=\?/);
+    assert.ok(queries[0].sql.includes('AND ' + commercialAccountOwnerSql(user, 'c') + '=?'));
     assert.deepEqual(queries[0].params, [user.id]);
-    assert.match(queries[1].sql, /AND c.cuenta_creada_por=\?/);
+    assert.ok(queries[1].sql.includes('AND ' + commercialAccountOwnerSql(user, 'c') + '=?'));
     assert.deepEqual(queries[1].params, [41, user.id]);
 
     queries.length = 0;
     const summary = await store.commercialSummary(user, { ejecutivo: 99 });
     assert.ok(queries[0].sql.includes('WHERE ' + executiveOpportunitySql + ' AND ' + commercialOpportunityOwnerSql(user) + '=?'));
-    assert.match(queries[1].sql, /WHERE rol='CLIENTE' AND cuenta_creada_por=\?/);
+    assert.ok(queries[1].sql.includes("WHERE rol='CLIENTE' AND " + commercialAccountOwnerSql(user) + '=?'));
     assert.match(queries[2].sql, /AND u.id=\?/);
     assert.doesNotMatch(queries[2].sql, /meta_equipo/);
     assert.equal(summary.teamGoal, null);

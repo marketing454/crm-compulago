@@ -1,4 +1,4 @@
-import { commercialGoalForm, contactPage, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
+import { commercialGoalForm, contactPage, corporateAssignmentOptions, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
@@ -26,7 +26,7 @@ import { compare } from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { credentialVersion, PortalStore, User } from './portal.store';
 import { crmEnv } from '../runtime-config';
-import { canCreateCommercialAccount, canViewCommercialTeam, commercialOpportunityOwnerSql, isB2BStoreExecutive, isCommercialExecutive, isManagedCorporateProfile, isSuperAdmin, managedCorporateProfiles, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canViewCommercialTeam, commercialAccountOwnerSql, commercialOpportunityOwnerSql, isB2BStoreExecutive, isCommercialExecutive, isManagedCorporateProfile, isSuperAdmin, managedCorporateProfiles, superAdminApproval } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, profileModuleKeys } from './module-access';
 import {
   authenticatedPage,
@@ -448,14 +448,16 @@ class PortalController {
     if (!user || !form || !checkToken(request, form.csrf)) return reply.code(403).send();
     const id = typeof form.id === 'string' ? positiveInt(form.id) : undefined;
     if (id == null || typeof form.monto !== 'string') return reply.code(400).send();
+    const erpValue = form.venta_total_erp;
+    if (erpValue !== undefined && typeof erpValue !== 'string') return reply.code(400).send();
     try {
-      await this.store.saveCommercialGoal(user, id, form.monto, request.ip);
+      await this.store.saveCommercialGoal(user, id, form.monto, request.ip, erpValue);
       return reply.redirect('/metas-comerciales?toast=meta_comercial#meta-' + id, HttpStatus.SEE_OTHER);
     } catch (error) {
       if (!(error instanceof OperationError)) throw error;
       const csrf = token(request);
       const goals = await this.store.commercialGoals(user);
-      const content = commercialGoalForm(csrf, goals, { id, value: form.monto, message: error.message });
+      const content = commercialGoalForm(csrf, goals, { id, value: form.monto, erpValue, message: error.message });
       return sendHtml(reply, authenticatedPage('Metas comerciales', user, csrf, content, '/metas-comerciales'), 400);
     }
   }
@@ -511,11 +513,12 @@ class PortalController {
     if (user.rol === 'CLIENTE') return reply.code(403).send();
     const admin = user.rol === 'ADMIN';
     const csrf = token(request);
-    const [rows, dialogs] = await Promise.all([
+    const [rows, dialogs, opportunityAdvisors] = await Promise.all([
       this.store.accountPipeline(user),
       pipelineAccountDialogs(this.store, csrf, user),
+      canSeeOpportunities(user) ? corporateAssignmentOptions(this.store, user) : undefined,
     ]);
-    const opportunityDialog = canSeeOpportunities(user) ? pipelineOpportunityDialog(csrf) : '';
+    const opportunityDialog = canSeeOpportunities(user) ? pipelineOpportunityDialog(csrf, opportunityAdvisors) : '';
     return this.render(reply, request, user, 'Estado (Pipeline)', accountPipeline(rows, admin, csrf, user) + dialogs + opportunityDialog);
   }
 
@@ -1336,7 +1339,7 @@ class PortalController {
         : await this.store.query(
             "SELECT id,nombre,email FROM usuarios WHERE rol='CLIENTE'" +
               (user.rol === 'ADMIN' ? '' : ' AND agente_id=?') +
-              (executive ? ' AND cuenta_creada_por=?' : '') +
+              (executive ? ' AND ' + commercialAccountOwnerSql(user) + '=?' : '') +
               ' ORDER BY nombre',
             user.rol === 'ADMIN' ? [] : executive ? [user.id, user.id] : [user.id],
           );

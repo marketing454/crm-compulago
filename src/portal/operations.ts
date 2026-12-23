@@ -14,7 +14,7 @@ import {
 } from './sections';
 import { projectedLevel } from '../loyalty/progress';
 import { isPlpHibernating, isPlpOperation } from '../loyalty/plp-access';
-import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, corporateAccessRole, executiveOpportunitySql, isB2BStoreExecutive, isCorporateProfile, isManagedCorporateProfile, superAdminApproval } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, corporateAccessRole, corporateExecutivesSql, executiveOpportunitySql, isB2BStoreExecutive, isCorporateProfile, isManagedCorporateProfile, mustAssignCommercialExecutive, superAdminApproval } from './corporate-profiles';
 
 export class OperationError extends Error {}
 function ensure(valid: unknown, message = 'Revisa los campos del formulario.'): asserts valid {
@@ -63,6 +63,17 @@ export async function operate(
   async function write(sql: string, args: (string | number | null)[]) {
     const [result] = await db.execute<ResultSetHeader>(sql, args);
     return result.insertId;
+  }
+  async function assignedExecutive() {
+    const selected = field('asignado', 12, true);
+    const id = Number(selected);
+    const message = 'Selecciona un ejecutivo corporativo para asignar el registro.';
+    ensure(/^\d+$/.test(selected) && Number.isSafeInteger(id) && id > 0 && id !== user.id, message);
+    const [[executive]] = await db.execute<RowDataPacket[]>(
+      `SELECT id FROM usuarios WHERE id=? AND ${corporateExecutivesSql} FOR UPDATE`, [id],
+    );
+    ensure(executive, message);
+    return id;
   }
   const admin = user.rol === 'ADMIN';
   const support = user.rol === 'SOPORTE';
@@ -132,8 +143,8 @@ export async function operate(
     ensure(isPublic ? action === 'reportar' : (admin || support) && ['guardar', 'eliminar'].includes(action));
     if (action === 'eliminar') {
       ensure(id);
-      const existing = await one(`SELECT id,asesor_id,creada_por,tienda FROM oportunidades o WHERE id=? AND ${executiveOpportunitySql} FOR UPDATE`, [id]);
-      ensure(canEditCommercialOpportunity(user, existing.asesor_id, existing.creada_por, existing.tienda), 'No tienes permiso para eliminar esta oportunidad.');
+      const existing = await one(`SELECT id,asesor_id,creada_por,tienda,asignada_por_equipo FROM oportunidades o WHERE id=? AND ${executiveOpportunitySql} FOR UPDATE`, [id]);
+      ensure(canEditCommercialOpportunity(user, existing.asesor_id, existing.creada_por, existing.tienda, existing.asignada_por_equipo), 'No tienes permiso para eliminar esta oportunidad.');
       await write('DELETE FROM oportunidades WHERE id=?', [id]);
     } else if (isPublic) {
       const nit = field('nit_cc', 50);
@@ -169,18 +180,18 @@ export async function operate(
       const accountId = Number(field('cliente_id', 12, true));
       ensure(Number.isSafeInteger(accountId) && accountId >= 0, 'Selecciona la cuenta asociada.');
       const account = accountId ? await one(
-        "SELECT id,agente_id,cuenta_creada_por,nombre,nombre_empresa,tax_id FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
+        "SELECT id,agente_id,cuenta_creada_por,asignada_por_equipo,nombre,nombre_empresa,tax_id FROM usuarios WHERE id=? AND rol='CLIENTE' FOR UPDATE",
         [accountId],
       ) : undefined;
-      ensure(!account || canViewCommercialTeam(user) || canEditCommercialRecord(user, account.agente_id, account.cuenta_creada_por),
+      ensure(!account || canViewCommercialTeam(user) || canEditCommercialRecord(user, account.agente_id, account.cuenta_creada_por, account.asignada_por_equipo),
         'La cuenta está fuera de tu cartera.');
       const existing = id
-        ? await one(`SELECT asesor_id,creada_por,estado,lineas_solucion,tienda,cliente_id,nit_cc,razon_social,
+        ? await one(`SELECT asesor_id,creada_por,estado,lineas_solucion,tienda,asignada_por_equipo,cliente_id,nit_cc,razon_social,
           DATE_FORMAT(fecha_cierre,'%Y-%m-%d') fecha_cierre
           FROM oportunidades o WHERE id=? AND ${executiveOpportunitySql} FOR UPDATE`, [id])
         : undefined;
-      ensure(!existing || canEditCommercialOpportunity(user, existing.asesor_id, existing.creada_por, existing.tienda), 'No tienes permiso para editar esta oportunidad.');
-      ensure(account || existing?.tienda, 'Selecciona la cuenta asociada.');
+      ensure(!existing || canEditCommercialOpportunity(user, existing.asesor_id, existing.creada_por, existing.tienda, existing.asignada_por_equipo), 'No tienes permiso para editar esta oportunidad.');
+      ensure(account || existing?.tienda || existing?.asignada_por_equipo, 'Selecciona la cuenta asociada.');
 
       const status = field('estado', 30, true);
       ensure(status && (isOpportunityWorkflowStage(status) || existing?.estado === status), 'Selecciona un estado válido.');
@@ -217,9 +228,11 @@ export async function operate(
         );
       } else {
         const b2bStore = isB2BStoreExecutive(user);
+        const assignedByTeam = mustAssignCommercialExecutive(user);
+        const advisor = assignedByTeam ? await assignedExecutive() : b2bStore ? null : user.id;
         id = await write(
-          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,fecha_facturacion,numero_factura,asesor_id,creada_por,tienda,asesor_nombre,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
-          [...values, b2bStore ? null : user.id, user.id, b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null],
+          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,fecha_facturacion,numero_factura,asesor_id,creada_por,tienda,asesor_nombre,asignada_por_equipo,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
+          [...values, advisor, user.id, b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null, Number(assignedByTeam)],
         );
       }
       detail = company;
@@ -465,7 +478,8 @@ export async function operate(
           await write('DELETE FROM usuarios WHERE id=?', [id]);
           break;
         }
-        const assigned = admin ? Number(field('asignado', 12, true)) || null : user.id;
+        const assignedByTeam = customer && !id && mustAssignCommercialExecutive(user);
+        const assigned = assignedByTeam ? await assignedExecutive() : admin ? Number(field('asignado', 12, true)) || null : user.id;
         if (assigned && admin)
           await one(
             customer
@@ -553,8 +567,8 @@ export async function operate(
           const passwordHash = await hash(nextPassword || randomUUID(), 12);
           if (contact) {
             id = await write(
-              `INSERT INTO usuarios(nombre,email,telefono,${column},nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,cuenta_creada_por,rol,nivel,password) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'PLATA',?)`,
-              [...params, ...crm, user.id, role, passwordHash],
+              `INSERT INTO usuarios(nombre,email,telefono,${column},nombre_empresa,tax_id,tipo_empresa,segmento_vertical,fuente_contacto,tipo_cuenta,etiquetas,cuenta_creada_por,rol,nivel,password,asignada_por_equipo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'PLATA',?,?)`,
+              [...params, ...crm, user.id, role, passwordHash, Number(assignedByTeam)],
             );
             if (contact.name || contact.phone || contact.email || contact.role) {
               await write(

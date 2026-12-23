@@ -2,7 +2,7 @@ import { accountDocument } from './accounts';
 import { escapeHtml as e, icon, labeledCheckbox, money, page, passwordInput, records, signinPage } from './portal.views';
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
-import { canCreateCommercialAccount, canEditCommercialOpportunity, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerColumn, commercialOpportunityOwnerSql, corporateProfiles, executiveOpportunitySql, isCorporateProfile, managedCorporateProfiles, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialOpportunity, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, corporateProfiles, executiveOpportunitySql, isCorporateProfile, managedCorporateProfiles, mustAssignCommercialExecutive, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, profileModuleCatalog } from './module-access';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -55,9 +55,17 @@ interface AccountAdvisor extends RowDataPacket {
 }
 const accountAdvisors = "SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre";
 
-function accountOwner(advisors: AccountAdvisor[], assigned: number) {
-  return `<label>Propietario (Asesor)<select name="asignado"><option value="">Sin asignar</option>${advisors.map((advisor) =>
-    `<option value="${Number(advisor.id)}"${assigned === advisor.id ? ' selected' : ''}>${e(advisor.nombre)}</option>`,
+export async function corporateAssignmentOptions(store: PortalStore, user: User) {
+  if (mustAssignCommercialExecutive(user)) {
+    return store.query<AccountAdvisor>(`SELECT id,nombre FROM usuarios WHERE ${corporateExecutivesSql} ORDER BY nombre,id`);
+  }
+  return undefined;
+}
+
+function accountOwner(advisors: AccountAdvisor[], assigned: number, required = false) {
+  const label = required ? 'Ejecutivo corporativo' : 'Propietario (Asesor)';
+  return `<label>${label}<select name="asignado"${required ? ' required' : ''}><option value="">${required ? 'Seleccionar ejecutivo' : 'Sin asignar'}</option>${advisors.map((advisor) =>
+    `<option value="${Number(advisor.id)}"${assigned === Number(advisor.id) ? ' selected' : ''}>${e(advisor.nombre)}</option>`,
   ).join('')}</select></label>`;
 }
 
@@ -90,9 +98,9 @@ function accountDocumentInputs(person: Record<string, unknown> | undefined, requ
       'aria-label="Dígito de verificación" inputmode="numeric" maxlength="1" pattern="[0-9]" autocomplete="off"');
 }
 
-function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false, fixedOwner?: string) {
+function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?: Record<string, unknown>, editing = false, fixedOwner?: string, requiresAssignment = false) {
   const section = editing ? 'account-edit' : 'account';
-  const owner = fixedOwner === undefined ? accountOwner(advisors, assigned)
+  const owner = fixedOwner === undefined ? accountOwner(advisors, assigned, requiresAssignment)
     : input('Propietario (Asesor)', 'asignado', fixedOwner, 'text', 'disabled');
   return createFormSection(section + '-identification', 'Datos de la cuenta', 'Building2',
     `<div class="account-create-grid account-create-identity">
@@ -120,12 +128,13 @@ function accountCreationFields(advisors: AccountAdvisor[], assigned = 0, person?
 export async function pipelineAccountDialogs(store: PortalStore, token: string, user: User) {
   if (!canCreateCommercialAccount(user)) return '';
   const admin = user.rol === 'ADMIN';
-  const advisors = admin ? await store.query<AccountAdvisor>(accountAdvisors) : [];
-  return quickAccountDialog(token, advisors, 'create', admin ? undefined : user.nombre) +
+  const assignedAdvisors = await corporateAssignmentOptions(store, user);
+  const advisors = admin ? await store.query<AccountAdvisor>(accountAdvisors) : assignedAdvisors ?? [];
+  return quickAccountDialog(token, advisors, 'create', admin || assignedAdvisors ? undefined : user.nombre, Boolean(assignedAdvisors)) +
     (admin ? quickAccountDialog(token, advisors, 'edit') : '');
 }
 
-function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'associate' | 'create' | 'edit' = 'associate', fixedOwner?: string) {
+function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'associate' | 'create' | 'edit' = 'associate', fixedOwner?: string, requiresAssignment = false) {
   const editing = mode === 'edit';
   const dialog = editing ? 'quick-account-edit' : 'quick-account';
   const title = editing ? 'Editar cuenta' : 'Crear cuenta';
@@ -137,7 +146,7 @@ function quickAccountDialog(token: string, advisors: AccountAdvisor[], mode: 'as
       ${editing ? '<input type="hidden" name="origen"><input type="hidden" name="contacto_id">' : ''}
       <div class="quick-account-body"${editing ? ' hidden' : ''}>
         <p class="account-create-error" data-quick-account-error role="alert" tabindex="-1" hidden></p>
-        ${accountCreationFields(advisors, 0, undefined, editing, fixedOwner)}
+        ${accountCreationFields(advisors, 0, undefined, editing, fixedOwner, requiresAssignment)}
       </div>
       ${editing ? '<p class="quick-account-status" data-quick-edit-status role="status"></p>' : ''}
       <div class="account-create-actions">
@@ -194,17 +203,20 @@ export function profilePermissionForm(token: string, profile: ManagedCorporatePr
 export function commercialGoalForm(
   token: string,
   goals: Awaited<ReturnType<PortalStore['commercialGoals']>>,
-  attempt?: { id: number; value: string; message: string },
+  attempt?: { id: number; value: string; erpValue?: string; message: string },
 ) {
-  const goal = (id: number, label: string, saved: unknown) => {
+  const goal = (id: number, label: string, saved: unknown, savedErp: unknown) => {
     const error = attempt?.id === id ? attempt : undefined;
     const value = saved == null ? '' : formatOpportunityAmount(String(saved));
+    const erpValue = savedErp == null ? '' : formatOpportunityAmount(String(savedErp));
     return `<form id="meta-${id}" class="commercial-goal-row" method="post" action="/metas-comerciales">
       ${hidden(token, id)}
       <div class="commercial-goal-label"><strong>${e(label)}</strong></div>
       ${input('Meta (COP)', 'monto', error?.value ?? value, 'text',
         `inputmode="decimal" maxlength="20" pattern="${opportunityAmountPattern}" placeholder="Sin definir" data-cop-amount aria-label="Meta en pesos para ${e(label)}"`)}
-      <button type="submit" aria-label="Guardar meta de ${e(label)}">${icon('Save')}Guardar</button>
+      ${input('Venta Total ERP (COP)', 'venta_total_erp', error?.erpValue ?? erpValue, 'text',
+        `inputmode="decimal" maxlength="20" pattern="${opportunityAmountPattern}" placeholder="Sin definir" data-cop-amount aria-label="Venta Total ERP en pesos para ${e(label)}"`)}
+      <button type="submit" aria-label="Guardar valores de ${e(label)}">${icon('Save')}Guardar</button>
       ${error ? `<p class="account-create-error" role="alert">${e(error.message)}</p>` : ''}
     </form>`;
   };
@@ -223,7 +235,7 @@ export function commercialGoalForm(
     <section class="card commercial-goal-card" aria-labelledby="individual-goal-title">
       <h2 id="individual-goal-title"><span>${icon('Users')}</span>Metas por ejecutivo corporativo</h2>
       ${goals.executives.length
-        ? goals.executives.map((row) => goal(Number(row.id), String(row.nombre), row.monto)).join('')
+        ? goals.executives.map((row) => goal(Number(row.id), String(row.nombre), row.monto, row.venta_total_erp)).join('')
         : '<p class="commercial-goal-empty">Aún no hay ejecutivos corporativos registrados.</p>'}
     </section>
   </div>`;
@@ -314,6 +326,7 @@ function opportunityFields(
   id = 0,
   op?: Record<string, unknown>,
   attempt?: { data: Record<string, unknown>; message: string },
+  assignment = '',
 ) {
   const values = attempt?.data ?? op;
   const today = opportunityToday();
@@ -360,7 +373,7 @@ function opportunityFields(
         choice(code, opportunityStateLabel(code), status === code),
       ).join('')}</select></label>` +
       input('Probabilidad', 'probability', probability ? `${probability.label} · ${probability.days} ${probability.days === 1 ? 'día' : 'días'}` : '—', 'text', 'readonly disabled'),
-    )) +
+    ) + (assignment ? controls(assignment) : '')) +
     `<details class="account-create-section opportunity-billing" aria-labelledby="opportunity-billing"${billingOpen ? ' open' : ''}>
       <summary><h2 id="opportunity-billing"><span>${icon('ReceiptText')}</span>Información adicional</h2></summary>
       ${controls(
@@ -371,7 +384,7 @@ function opportunityFields(
     </details>`;
 }
 
-export function pipelineOpportunityDialog(token: string) {
+export function pipelineOpportunityDialog(token: string, advisors?: AccountAdvisor[]) {
   const account = '<input type="hidden" name="cliente_id">' +
     '<label>Cuenta asociada<output class="quick-opportunity-account" name="account_display"></output></label>';
   return `<dialog id="quick-opportunity" class="quick-account-dialog quick-opportunity-dialog" aria-labelledby="quick-opportunity-title">
@@ -380,7 +393,7 @@ export function pipelineOpportunityDialog(token: string) {
       ${hidden(token)}
       <div class="quick-account-body">
         <p class="account-create-error" data-quick-opportunity-error role="alert" tabindex="-1" hidden></p>
-        ${opportunityFields(account)}
+        ${opportunityFields(account, 0, undefined, undefined, advisors ? accountOwner(advisors, 0, true) : '')}
       </div>
       <div class="account-create-actions">
         <button class="btn secondary" type="button" data-close-quick-opportunity>Cancelar</button>
@@ -470,7 +483,7 @@ export async function modulePage(
       if (key === 'aprobaciones' || row.Estado === 'PENDIENTE') items.push(modeLink('Pencil', 'Editar', id));
       items.push(deleteBtn(id, 'esta solicitud'));
     } else if (key === 'oportunidades' && staff) {
-      if (canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda)) {
+      if (canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda, row._asignada_equipo)) {
         if (accountsVisible) items.push(modeLink('Pencil', 'Editar oportunidad', id));
         items.push(deleteBtn(id, 'esta oportunidad'));
       }
@@ -487,7 +500,7 @@ export async function modulePage(
     row &&
     actions(row) &&
     ((key === 'clientes' && ((plpActive && query.ajuste) || admin)) ||
-      (key === 'oportunidades' && accountsVisible && canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda)) ||
+      (key === 'oportunidades' && accountsVisible && canEditCommercialOpportunity(user, row._agente, row._autor, row._tienda, row._asignada_equipo)) ||
       (key === 'registros' && admin && row.Estado === 'PENDIENTE') ||
       (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
   const adding = create && query.nuevo === '1' && !id;
@@ -578,7 +591,8 @@ export async function modulePage(
   }
   if (key === 'clientes' || key === 'agentes') {
     const customer = key === 'clientes';
-    const options = !admin && customer ? [] : await store.query<AccountAdvisor>(
+    const assignedAdvisors = customer && !id ? await corporateAssignmentOptions(store, user) : undefined;
+    const options = !admin && customer ? assignedAdvisors ?? [] : await store.query<AccountAdvisor>(
       customer
         ? accountAdvisors
         : 'SELECT id,nombre FROM departamentos ORDER BY nombre',
@@ -596,7 +610,7 @@ export async function modulePage(
     if (customer) {
       if (!id) {
         const error = attempt ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : '';
-        return form(create, error + accountCreationFields(options, assigned, person, false, admin ? undefined : user.nombre),
+        return form(create, error + accountCreationFields(options, assigned, person, false, admin || assignedAdvisors ? undefined : user.nombre, Boolean(assignedAdvisors)),
           submit('guardar', 'Crear cuenta'));
       }
       const classification = accountClassification(person, false);
@@ -664,7 +678,7 @@ export async function modulePage(
   if (key === 'oportunidades') {
     const [op] = id
       ? await store.query(
-          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,o.tienda,o.razon_social,
+          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,o.tienda,o.asignada_por_equipo,o.razon_social,
             DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,
             DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,
             DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') creado,${opportunityAge} dias
@@ -676,15 +690,14 @@ export async function modulePage(
     const team = canViewCommercialTeam(user);
     const accounts = await store.query(
       "SELECT id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,tax_id FROM usuarios WHERE rol='CLIENTE'" +
-      (team ? '' : ' AND ' + commercialAccountOwnerColumn(user) + '=?') + ' ORDER BY nombre,id',
+      (team ? '' : ' AND ' + commercialAccountOwnerSql(user) + '=?') + ' ORDER BY nombre,id',
       team ? [] : [user.id],
     );
     const accountId = Number(attempt ? attempt.data.cliente_id : op?.cliente_id ?? query.cliente);
-    const preserveStoreAccount = Boolean(op?.tienda);
-    const storeAccountSelected = preserveStoreAccount && !accounts.some((account) => Number(account.id) === accountId);
-    const picker = `<div class="opportunity-account-picker"${storeAccountSelected ? '' : ' data-opportunity-account'}>
-      <label${storeAccountSelected ? '' : ' data-account-select-label'}>Cuenta asociada<select name="cliente_id"${storeAccountSelected ? '' : ' required'}>
-        <option value="">${storeAccountSelected ? e(op?.razon_social) : 'Seleccionar cuenta'}</option>${accounts.map((account) =>
+    const preserveLinkedAccount = Boolean(op?.tienda || op?.asignada_por_equipo) && !accounts.some((account) => Number(account.id) === accountId);
+    const picker = `<div class="opportunity-account-picker"${preserveLinkedAccount ? '' : ' data-opportunity-account'}>
+      <label${preserveLinkedAccount ? '' : ' data-account-select-label'}>Cuenta asociada<select name="cliente_id"${preserveLinkedAccount ? '' : ' required'}>
+        <option value="">${preserveLinkedAccount ? e(op?.razon_social) : 'Seleccionar cuenta'}</option>${accounts.map((account) =>
           `<option value="${Number(account.id)}" data-name="${e(account.nombre)}" data-nit="${e(account.tax_id)}"${accountId === Number(account.id) ? ' selected' : ''}>${e(account.nombre)}${account.tax_id ? ' · ' + e(account.tax_id) : ''}</option>`,
         ).join('')}
       </select></label>
@@ -703,9 +716,12 @@ export async function modulePage(
         <span class="account-picker-status" role="status" data-account-picker-status></span>
       </div>
     </div>`;
-    fields = opportunityFields(picker, id, op, attempt);
+    const assignedAdvisors = await corporateAssignmentOptions(store, user);
+    const assignment = !id && assignedAdvisors ? accountOwner(assignedAdvisors, Number(attempt?.data.asignado), true) : '';
+    fields = opportunityFields(picker, id, op, attempt, assignment);
     const modal = canCreateAccount
-      ? quickAccountDialog(token, admin ? await store.query<AccountAdvisor>(accountAdvisors) : [], 'associate', admin ? undefined : user.nombre)
+      ? quickAccountDialog(token, admin ? await store.query<AccountAdvisor>(accountAdvisors) : assignedAdvisors ?? [], 'associate',
+        admin || assignedAdvisors ? undefined : user.nombre, Boolean(assignedAdvisors))
       : '';
     return form(id ? 'Editar oportunidad' : 'Nueva oportunidad', fields, submit('guardar', id ? 'Guardar cambios' : 'Crear oportunidad')) + modal;
   }
