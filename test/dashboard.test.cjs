@@ -190,7 +190,8 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
     filters: { desde: '2026-01-01', categoria: 'SALUD' },
     executives: [],
     opportunities: [
-      { id: 1, asesor_id: 3, estado: 'ES', razon_social: 'Estudio activo', fuente_cuenta: 'Referido', valor_estimado: 100 },
+      { id: 1, asesor_id: 3, estado: 'ES', razon_social: 'Estudio activo', nit: '900123456-7', lineas_solucion: 'CONECTIVIDAD',
+        fuente_cuenta: 'Referido', valor_estimado: 100 },
       { id: 2, asesor_id: 3, estado: 'COTIZADA', razon_social: 'Cotización histórica', valor_estimado: 200 },
       { id: 3, asesor_id: 3, estado: 'GANADA', razon_social: 'Venta histórica', valor_estimado: 300 },
       { id: 4, asesor_id: 3, estado: 'PERDIDA', razon_social: 'Oportunidad perdida', valor_estimado: 400 },
@@ -198,7 +199,17 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   }, 'token');
   assert.deepEqual([...html.matchAll(/data-account-stage="([^"]*)"/g)].map((match) => match[1]), ['ES', 'POC', 'CO', 'PF', 'F', 'PERDIDA']);
   assert.match(html, /data-account-stage="ES"[\s\S]*?data-stage-amount>\$300[\s\S]*?name="origen" value="COTIZADA"/);
-  assert.match(html, /<dt>Fuente de la cuenta<\/dt><dd[^>]*>Referido/);
+  const card = html.match(/<li class="pipeline-card"[^>]*data-board-name="1 OPT-1 [^"]*"[^>]*>[\s\S]*?<\/li>/)[0];
+  assert.match(card, /data-pipeline-card-name>Estudio activo<\/a>\s*<span class="pipeline-card-nit"[^>]*>900123456-7<\/span>/);
+  const summary = card.match(/<dl>([\s\S]*?)<\/dl>/)[1];
+  assert.deepEqual([...summary.matchAll(/<dt>(.*?)<\/dt>/g)].map(([, label]) => label), ['Oportunidad', 'Soluciones', 'Valor']);
+  const details = card.match(/<details class="pipeline-card-details">([\s\S]*?)<\/details>/)[1];
+  assert.match(details, /Ver detalles/);
+  assert.match(details, /<dt>Fuente de la cuenta<\/dt><dd[^>]*>Referido/);
+  assert.match(details, /data-card-field="closing"[^>]*>Sin fecha/);
+  assert.match(details, /data-card-field="probability"/);
+  assert.match(details, /data-card-field="invoice"/);
+  assert.match(card, /aria-label="Mover oportunidad"[^>]*><svg[^>]*data-icon="ArrowLeftRight"/);
   assert.match(html, /data-account-stage="F"[\s\S]*?Venta histórica/);
   assert.match(html, /data-account-stage="PERDIDA"[\s\S]*?Oportunidad perdida/);
   const billing = html.match(/<dialog id="opportunity-billing-dialog"[\s\S]*?<\/dialog>/)[0];

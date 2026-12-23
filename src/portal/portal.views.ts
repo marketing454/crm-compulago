@@ -307,9 +307,9 @@ function pipelineColumn({
   </section>`;
 }
 
-function pipelineMove(id: number, origin: unknown, token: string, action: string, options: Record<string, string>, label: string, caption = 'Mover') {
+function pipelineMove(id: number, origin: unknown, token: string, action: string, options: Record<string, string>, label: string) {
   return `<details class="pipeline-card-move">
-    <summary class="pipeline-action${caption ? ' pipeline-move-button' : ''}" aria-label="${label}" data-pipeline-tip="${label}">${caption ? `<span>${caption}</span>` : ''}${icon('ArrowLeftRight')}</summary>
+    <summary class="pipeline-action" aria-label="${label}" data-pipeline-tip="${label}">${icon('ArrowLeftRight')}</summary>
     <form class="pipeline-move-form" data-account-move method="post" action="${action}">
       ${csrf(token)}<input type="hidden" name="id" value="${id}"><input type="hidden" name="origen" value="${e(origin)}">
       <label>Etapa de destino<select name="estado" required><option value="" disabled selected>Seleccionar</option>${Object.entries(options).map(([key, name]) => `<option value="${e(key)}">${e(name)}</option>`).join('')}</select></label>
@@ -320,6 +320,13 @@ function pipelineMove(id: number, origin: unknown, token: string, action: string
 
 function pipelineCardField(key: string, label: string, value: unknown, hidden = false) {
   return `<div${hidden ? ' hidden' : ''}><dt>${label}</dt><dd data-card-field="${key}" title="${e(value || '—')}">${e(value || '—')}</dd></div>`;
+}
+
+function pipelineCardDetails(fields: string) {
+  return `<details class="pipeline-card-details">
+    <summary><span class="pipeline-details-closed">Ver detalles</span><span class="pipeline-details-open">Ocultar detalles</span>${icon('ChevronDown')}</summary>
+    <dl>${fields}</dl>
+  </details>`;
 }
 
 function pipelineQuickLink(href: string, label: string, symbol: string) {
@@ -404,14 +411,14 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
       const manage = !user || canEditCommercialRecord(user, row._agente, row._autor);
       const movable = canMove && (canUseTeamAccounts || manage);
       const move = movable ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
-        moveOptions, 'Mover cuenta', '') : '';
+        moveOptions, 'Mover cuenta') : '';
       return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'}
         data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
         <div class="pipeline-card-title">
           ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar cuenta">${icon('GripVertical')}</span>` : ''}
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
-          <a href="${path}" title="${e(name)}">${e(name)}</a>
+          <a href="${path}" title="${e(name)}" data-pipeline-card-name>${e(name)}</a>
           ${canEditAccount ? `<button type="button" class="pipeline-action" data-edit-account="${id}" aria-label="Editar cuenta" data-pipeline-tip="Editar cuenta" aria-haspopup="dialog" aria-controls="quick-account-edit">${icon('SquarePen')}</button>` : ''}
         </div>
         <dl>
@@ -419,13 +426,10 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
           ${pipelineCardField('nit', 'ID / NIT', row.NIT)}
           ${pipelineCardField('owner', 'Asesor', row.Agente || 'Sin asignar')}
         </dl>
-        <details class="pipeline-card-details">
-          <summary><span class="pipeline-details-closed">Ver detalles</span><span class="pipeline-details-open">Ocultar detalles</span>${icon('ChevronDown')}</summary>
-          <dl>
-            ${pipelineCardField('segment', 'Segmento', segment && (segment === row.Segmento ? label(String(segment)) : segment))}
-            ${pipelineCardField('type', 'Tipo de empresa', row.Tipo)}
-          </dl>
-        </details>
+        ${pipelineCardDetails(`
+          ${pipelineCardField('segment', 'Segmento', segment && (segment === row.Segmento ? label(String(segment)) : segment))}
+          ${pipelineCardField('type', 'Tipo de empresa', row.Tipo)}
+        `)}
         <div class="pipeline-card-actions pipeline-account-actions" aria-label="Acciones rápidas de ${e(name)}">
           ${pipelineQuickLink(path + '#contactos', 'Ver contactos', 'ContactRound')}
           ${canListOpportunities && (manage || canUseTeamAccounts) ? `<a class="pipeline-action pipeline-create-opportunity" href="/portal/oportunidades?nuevo=1&amp;cliente=${id}"
@@ -494,13 +498,18 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <div class="pipeline-card-title">
           ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
-          ${canOpenEditor ? `<a href="${edit}" title="${e(name)}">${e(name)}</a>` : `<strong title="${e(name)}">${e(name)}</strong>`}
+          <div class="pipeline-card-identity">
+            ${canOpenEditor ? `<a href="${edit}" title="${e(name)}" data-pipeline-card-name>${e(name)}</a>` : `<strong title="${e(name)}" data-pipeline-card-name>${e(name)}</strong>`}
+            <span class="pipeline-card-nit" title="ID / NIT ${e(row.nit)}">${e(row.nit || 'Sin NIT')}</span>
+          </div>
           ${canOpenEditor ? pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen') : ''}
         </div>
         <dl>
           ${pipelineCardField('id', 'Oportunidad', 'OPT-' + id)}
-          ${pipelineCardField('nit', 'ID / NIT', row.nit)}
           ${pipelineCardField('solutions', 'Soluciones', row.lineas_solucion)}
+          <div class="pipeline-card-amount"><dt>Valor</dt><dd>${money(amount)}</dd></div>
+        </dl>
+        ${pipelineCardDetails(`
           ${row.fuente_cuenta ? pipelineCardField('source', 'Fuente de la cuenta', row.fuente_cuenta) : row.tienda ? pipelineCardField('store', 'Tienda', row.tienda) : ''}
           ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre) || 'Sin fecha')}
           ${pipelineCardField('probability', 'Probabilidad', probability ? probability.label + ' · ' + probability.days + (probability.days === 1 ? ' día' : ' días') : '')}
@@ -508,8 +517,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${pipelineCardField('invoice', 'Factura', row.numero_factura, !row.numero_factura)}
           ${pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion), !row.fecha_facturacion)}
           ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
-          <div class="pipeline-card-amount"><dt>Valor</dt><dd>${money(amount)}</dd></div>
-        </dl>
+        `)}
         <div class="pipeline-card-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
           ${account && canOpenAccounts ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
           ${movable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}

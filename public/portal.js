@@ -370,7 +370,7 @@ if (editableBoard) {
       control.value = fields?.[forecast ? field : field.slice('contacto_'.length)] ?? '';
       control.dispatchEvent(new Event('change'));
     }
-    moveDialog.querySelector('[data-move-title]').textContent = card.querySelector('.pipeline-card-title > :is(a:not(.pipeline-action), strong)').textContent;
+    moveDialog.querySelector('[data-move-title]').textContent = card.querySelector('[data-pipeline-card-name]').textContent;
     const nit = moveDialog.querySelector('[data-move-nit]');
     nit.textContent = card.dataset.boardNit;
     nit.hidden = !card.dataset.boardNit;

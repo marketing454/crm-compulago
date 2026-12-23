@@ -2053,7 +2053,7 @@ input[type='search']:focus {
   gap: 8px;
   min-width: 0;
 }
-.pipeline-card-title > a:not(.pipeline-action) {
+.pipeline-card-title [data-pipeline-card-name] {
   display: block;
   flex: 0 1 auto;
   min-width: 0;
@@ -2064,10 +2064,22 @@ input[type='search']:focus {
   font-size: 16px;
   font-weight: 750;
   letter-spacing: -0.01em;
-  cursor: pointer;
 }
-.pipeline-card-title > a:not(.pipeline-action):hover {
+.pipeline-card-title a[data-pipeline-card-name]:hover {
   text-decoration: underline;
+}
+.pipeline-card-identity {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.pipeline-card-nit {
+  overflow: hidden;
+  color: #5b706b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pipeline-card-title .pipeline-action {
   width: 23px;
@@ -2217,9 +2229,6 @@ button.pipeline-action {
 .pipeline-account-actions .pipeline-card-move {
   margin-left: 0;
 }
-.pipeline-account-actions .pipeline-card-move[open] > summary {
-  margin-inline-start: auto;
-}
 .pipeline-tooltip {
   position: fixed;
   z-index: 20;
@@ -2251,16 +2260,8 @@ button.pipeline-action {
 .pipeline-card-move[open] {
   flex-basis: 100%;
 }
-.pipeline-move-button {
-  display: flex;
-  width: auto;
-  gap: 6px;
-  margin-left: auto;
-  padding: 0 8px;
-  background: #eaf5f0;
-  color: #116852;
-  font-size: 13px;
-  font-weight: 700;
+.pipeline-card-move[open] > summary {
+  margin-inline-start: auto;
 }
 .pipeline-move-form {
   display: flex;
