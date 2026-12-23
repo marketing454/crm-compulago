@@ -688,11 +688,13 @@ export class PortalStore implements OnApplicationShutdown {
       if (record.estado !== origin && record.estado !== stage) return 'conflict';
 
       const reverted = form.revertido === '1' || form.revertido === true;
-      let billing: { orden_ensamble: string; fecha_facturacion: string; numero_factura: string } | undefined;
+      const savedOrder = String(record.orden_compra ?? '').trim();
+      let billing: { orden_compra?: string; orden_ensamble: string; fecha_facturacion: string; numero_factura: string } | undefined;
       let purchaseOrder: { orden_compra: string } | undefined;
       const fromOrderOrigin = forecastStageStates.ES.includes(origin) || origin === 'POC';
-      if (fromOrderOrigin && stage === 'CO') {
-        const savedOrder = String(record.orden_compra ?? '').trim();
+      const requiresPurchaseOrderForCo = fromOrderOrigin && stage === 'CO';
+      const requiresPurchaseOrderForPf = stage === 'PF' && origin !== 'PF' && (!savedOrder || Object.hasOwn(form, 'orden_compra'));
+      if (requiresPurchaseOrderForCo || (requiresPurchaseOrderForPf && !reverted)) {
         if (!Object.hasOwn(form, 'orden_compra')) {
           if (reverted && savedOrder) {
             purchaseOrder = { orden_compra: savedOrder };
@@ -715,25 +717,40 @@ export class PortalStore implements OnApplicationShutdown {
         }
       }
       if (stage === 'F' && !forecastStageStates.F.includes(origin)) {
+        const needsPurchaseOrder = !savedOrder;
         const fields = ['orden_ensamble', 'fecha_facturacion', 'numero_factura'] as const;
         const saved = {
+          orden_compra: savedOrder,
+          require_orden_compra: needsPurchaseOrder,
           orden_ensamble: String(record.orden_ensamble ?? '').trim(),
           fecha_facturacion: String(record.fecha_facturacion ?? ''),
           numero_factura: String(record.numero_factura ?? '').trim(),
         };
-        if (!fields.some((key) => Object.hasOwn(form, key))) {
-          if (reverted && saved.orden_ensamble && validOpportunityDate(saved.fecha_facturacion) && saved.numero_factura) {
-            billing = saved;
+        if (!fields.some((key) => Object.hasOwn(form, key)) && !Object.hasOwn(form, 'orden_compra')) {
+          if (reverted && savedOrder && saved.orden_ensamble && validOpportunityDate(saved.fecha_facturacion) && saved.numero_factura) {
+            billing = {
+              orden_compra: savedOrder,
+              orden_ensamble: saved.orden_ensamble,
+              fecha_facturacion: saved.fecha_facturacion,
+              numero_factura: saved.numero_factura,
+            };
           } else {
             return record.estado === origin ? { kind: 'billing-required', billing: saved } as const : 'conflict';
           }
         } else {
-          const field = (key: typeof fields[number]) => typeof form[key] === 'string' ? form[key].trim() : '';
+          const field = (key: string) => typeof form[key] === 'string' ? form[key].trim() : '';
+          const submittedOrder = Object.hasOwn(form, 'orden_compra') ? field('orden_compra') : savedOrder;
           const submitted = {
             orden_ensamble: field('orden_ensamble'),
             fecha_facturacion: field('fecha_facturacion'),
             numero_factura: field('numero_factura'),
           };
+          if (needsPurchaseOrder && (!submittedOrder || submittedOrder.length > 80)) {
+            throw new OperationError('Ingresa el número de orden de compra con hasta 80 caracteres.');
+          }
+          if (Object.hasOwn(form, 'orden_compra') && submittedOrder.length > 80) {
+            throw new OperationError('Ingresa el número de orden de compra con hasta 80 caracteres.');
+          }
           if (!submitted.orden_ensamble || submitted.orden_ensamble.length > 80) {
             throw new OperationError('Ingresa el número de orden de ensamble con hasta 80 caracteres.');
           }
@@ -743,16 +760,28 @@ export class PortalStore implements OnApplicationShutdown {
           if (!submitted.numero_factura || submitted.numero_factura.length > 80) {
             throw new OperationError('Ingresa el número de factura con hasta 80 caracteres.');
           }
+          const finalOrder = submittedOrder || savedOrder;
           if (record.estado === stage) {
-            return fields.every((key) => submitted[key] === saved[key]) ? { kind: 'billed', billing: saved } as const : 'conflict';
+            const sameOrder = !Object.hasOwn(form, 'orden_compra') || submittedOrder === savedOrder;
+            return sameOrder && fields.every((key) => submitted[key] === saved[key])
+              ? { kind: 'billed', billing: { ...(finalOrder ? { orden_compra: finalOrder } : {}), orden_ensamble: saved.orden_ensamble, fecha_facturacion: saved.fecha_facturacion, numero_factura: saved.numero_factura } } as const
+              : 'conflict';
           }
-          billing = submitted;
+          billing = {
+            ...(finalOrder ? { orden_compra: finalOrder } : {}),
+            ...submitted,
+          };
         }
       }
       if (record.estado === stage) return 'saved';
       if (billing) {
-        await db.execute('UPDATE oportunidades SET estado=?,orden_ensamble=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
-          [stage, billing.orden_ensamble, billing.fecha_facturacion, billing.numero_factura, id]);
+        if (billing.orden_compra && billing.orden_compra !== savedOrder) {
+          await db.execute('UPDATE oportunidades SET estado=?,orden_compra=?,orden_ensamble=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
+            [stage, billing.orden_compra, billing.orden_ensamble, billing.fecha_facturacion, billing.numero_factura, id]);
+        } else {
+          await db.execute('UPDATE oportunidades SET estado=?,orden_ensamble=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
+            [stage, billing.orden_ensamble, billing.fecha_facturacion, billing.numero_factura, id]);
+        }
       } else if (purchaseOrder) {
         await db.execute('UPDATE oportunidades SET estado=?,orden_compra=? WHERE id=?',
           [stage, purchaseOrder.orden_compra, id]);

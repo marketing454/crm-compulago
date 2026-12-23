@@ -179,7 +179,8 @@ test('cualquier etapa exige orden de ensamble y datos de facturación antes de p
     } });
     const move = (form) => store.moveOpportunity(user, 30, origin, 'F', '127.0.0.1', form);
     assert.deepEqual(await move(), {
-      kind: 'billing-required', billing: { orden_ensamble: 'OE-40', fecha_facturacion: '', numero_factura: '' },
+      kind: 'billing-required',
+      billing: { orden_compra: 'OC-40', require_orden_compra: false, orden_ensamble: 'OE-40', fecha_facturacion: '', numero_factura: '' },
     });
     await assert.rejects(move({ orden_ensamble: '   ', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' }), /orden de ensamble/);
     await assert.rejects(move({ orden_ensamble: 'OE-40', fecha_facturacion: '2027-02-29', numero_factura: 'FV-13' }), /fecha de facturación válida/);
@@ -187,13 +188,40 @@ test('cualquier etapa exige orden de ensamble y datos de facturación antes de p
     assert.deepEqual(current, initial);
     assert.equal(writes.length, 0);
 
-    const billing = { orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' };
-    assert.deepEqual(await move({ ...billing, orden_ensamble: ' OE3340638 ', numero_factura: ' FV-13 ' }), { kind: 'billed', billing });
+    const billing = { orden_compra: 'OC-40', orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' };
+    assert.deepEqual(await move({ orden_ensamble: ' OE3340638 ', fecha_facturacion: '2028-02-29', numero_factura: ' FV-13 ' }), { kind: 'billed', billing });
     assert.deepEqual(writes[0].params, ['F', 'OE3340638', '2028-02-29', 'FV-13', 30]);
-    assert.deepEqual(await move(billing), { kind: 'billed', billing });
-    assert.equal(await move({ ...billing, numero_factura: 'FV-14' }), 'conflict');
+    assert.deepEqual(await move({ orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' }), { kind: 'billed', billing });
+    assert.equal(await move({ orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-14' }), 'conflict');
     assert.equal(writes.length, 2);
   }
+
+  // Sin orden de compra previa: pasar a F también exige orden_compra y la guarda junto con facturación.
+  let withoutOrder = { estado: 'ES', orden_compra: null, orden_ensamble: null, fecha_facturacion: null, numero_factura: null };
+  const orderWrites = [];
+  store.transaction = async (work) => work({ execute: async (sql, params) => {
+    if (sql.startsWith('SELECT estado')) return [[withoutOrder]];
+    orderWrites.push({ sql, params });
+    if (sql.startsWith('UPDATE oportunidades')) {
+      const [estado, orden_compra, orden_ensamble, fecha_facturacion, numero_factura] = params;
+      withoutOrder = { estado, orden_compra, orden_ensamble, fecha_facturacion, numero_factura };
+    }
+    return [{}];
+  } });
+  const moveWithoutOrder = (form) => store.moveOpportunity(user, 30, 'ES', 'F', '127.0.0.1', form);
+  assert.deepEqual(await moveWithoutOrder(), {
+    kind: 'billing-required',
+    billing: { orden_compra: '', require_orden_compra: true, orden_ensamble: '', fecha_facturacion: '', numero_factura: '' },
+  });
+  await assert.rejects(
+    moveWithoutOrder({ orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' }),
+    /orden de compra/,
+  );
+  assert.deepEqual(
+    await moveWithoutOrder({ orden_compra: ' OC-999 ', orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' }),
+    { kind: 'billed', billing: { orden_compra: 'OC-999', orden_ensamble: 'OE3340638', fecha_facturacion: '2028-02-29', numero_factura: 'FV-13' } },
+  );
+  assert.deepEqual(orderWrites[0].params, ['F', 'OC-999', 'OE3340638', '2028-02-29', 'FV-13', 30]);
 });
 
 test('los perfiles corporativos pueden crear desde los formularios y el embudo', async () => {
@@ -432,4 +460,34 @@ test('Estudio y Por orden de compra exigen número de orden de compra obligatori
     });
     assert.equal(await move({ orden_compra: 'OC-OTRA' }), 'conflict');
   }
+
+  // Pasar a PF exige orden de compra cuando aún no existe y la omite si ya está registrada.
+  for (const origin of ['ES', 'POC', 'CO']) {
+    let withoutOrder = { estado: origin, orden_compra: null, fecha_facturacion: null, numero_factura: null };
+    const writes = [];
+    store.transaction = async (work) => work({
+      execute: async (sql, params) => {
+        if (sql.startsWith('SELECT estado')) return [[withoutOrder]];
+        writes.push({ sql, params });
+        if (sql.startsWith('UPDATE oportunidades')) {
+          withoutOrder = { ...withoutOrder, estado: params[0], orden_compra: params[1] };
+        }
+        return [{}];
+      },
+    });
+    const moveToPf = (form) => store.moveOpportunity(user, 30, origin, 'PF', '127.0.0.1', form);
+    assert.deepEqual(await moveToPf(), { kind: 'purchase-order-required', purchaseOrder: { orden_compra: '' } });
+    await assert.rejects(moveToPf({ orden_compra: '  ' }), /orden de compra/);
+    assert.deepEqual(await moveToPf({ orden_compra: 'OC-PF-77' }), {
+      kind: 'purchase-order-saved',
+      purchaseOrder: { orden_compra: 'OC-PF-77' },
+    });
+    assert.deepEqual(writes[0].params, ['PF', 'OC-PF-77', 30]);
+  }
+
+  let withOrder = { estado: 'CO', orden_compra: 'OC-YA-EXISTE', fecha_facturacion: null, numero_factura: null };
+  store.transaction = async (work) => work({
+    execute: async (sql) => (sql.startsWith('SELECT estado') ? [[withOrder]] : [{}]),
+  });
+  assert.equal(await store.moveOpportunity(user, 30, 'CO', 'PF', '127.0.0.1'), 'saved');
 });

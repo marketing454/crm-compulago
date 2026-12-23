@@ -346,8 +346,7 @@ test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () 
 
   assert.match(forecastAdmin, /data-pipeline-undo/);
   assert.match(forecastAdmin, /id="opportunity-order-dialog"/);
-  assert.match(forecastAdmin, /id="opportunity-billing-dialog"[\s\S]*?Número de orden de ensamble[\s\S]*?name="orden_ensamble"/);
-  assert.doesNotMatch(forecastAdmin.match(/id="opportunity-billing-dialog"[\s\S]*?<\/dialog>/)[0], /orden de compra|name="orden_compra"/);
+  assert.match(forecastAdmin, /id="opportunity-billing-dialog"[\s\S]*?data-billing-order-field hidden[\s\S]*?Número de orden de ensamble[\s\S]*?name="orden_ensamble"/);
   assert.match(forecastAdmin, /data-open-pipeline-history/);
   assert.match(forecastAdmin, /id="pipeline-history-dialog"/);
   assert.match(forecastAdmin, /data-history-url="\/app\/oportunidades\/forecast\/historial"/);

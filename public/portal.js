@@ -328,11 +328,13 @@ if (editableBoard) {
           fields: ['orden_compra'],
           code: 'ORDEN_COMPRA_REQUERIDA',
           payloadKey: 'purchaseOrder',
-          matches: (source, destination) => (source === 'ES' || source === 'POC') && destination === 'CO',
+          matches: (source, destination) =>
+            ((source === 'ES' || source === 'POC') && destination === 'CO') ||
+            (source !== 'PF' && destination === 'PF'),
         },
         {
           dialog: document.querySelector('#opportunity-billing-dialog'),
-          fields: ['orden_ensamble', 'fecha_facturacion', 'numero_factura'],
+          fields: ['orden_compra', 'orden_ensamble', 'fecha_facturacion', 'numero_factura'],
           code: 'FACTURACION_REQUERIDA',
           payloadKey: 'billing',
           matches: (source, destination) => source !== 'F' && destination === 'F',
@@ -434,20 +436,35 @@ if (editableBoard) {
     const errorEl = form.querySelector('[data-move-error]');
     pendingMove = { config, card, target, trigger };
     form.reset();
+    const billingOrderWrap = form.querySelector('[data-billing-order-field]');
+    if (billingOrderWrap) {
+      const needOrder = Boolean(fields?.require_orden_compra);
+      const orderInput = billingOrderWrap.querySelector('input[name="orden_compra"]');
+      billingOrderWrap.hidden = !needOrder;
+      orderInput.disabled = !needOrder;
+      orderInput.required = needOrder;
+    }
     for (const field of config.fields) {
       const control = form.elements.namedItem(field);
-      if (!control) continue;
+      if (!control || control.disabled) continue;
       control.value = fields?.[forecast ? field : field.slice('contacto_'.length)] ?? '';
       control.dispatchEvent(new Event('change'));
     }
     dialog.querySelector('[data-move-title]').textContent = card.querySelector('[data-pipeline-card-name]').textContent;
     const originLabel = dialog.querySelector('[data-move-origin-label]');
     if (originLabel) originLabel.textContent = stageSubtitleOrTitle(source);
+    const destLabel = stageSubtitleOrTitle(target);
+    for (const el of dialog.querySelectorAll('[data-move-dest-label], [data-move-dest-text]')) {
+      el.textContent = destLabel;
+    }
     const nit = dialog.querySelector('[data-move-nit]');
     nit.textContent = card.dataset.boardNit;
     nit.hidden = !card.dataset.boardNit;
     errorEl.hidden = true;
     dialog.showModal();
+    if (billingOrderWrap && !billingOrderWrap.hidden) {
+      billingOrderWrap.querySelector('input[name="orden_compra"]')?.focus();
+    }
     syncDetailsForm(config);
   }
 
@@ -560,6 +577,7 @@ if (editableBoard) {
       }
       if (result.billing) {
         const billingValues = {
+          ...(result.billing.orden_compra ? { order: result.billing.orden_compra } : {}),
           'assembly-order': result.billing.orden_ensamble,
           invoice: result.billing.numero_factura,
           'invoice-date': result.billing.fecha_facturacion.split('-').reverse().join('/'),
