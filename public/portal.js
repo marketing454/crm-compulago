@@ -159,21 +159,6 @@ if (pipelineScroll) {
   });
   updateScrollability();
 
-  pipelineScroll.addEventListener('wheel', (event) => {
-    const { deltaMode, deltaX, deltaY } = event;
-    if (pan || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(deltaX) >= Math.abs(deltaY)) return;
-    if (document.body.classList.contains('pipeline-dragging') || event.target.closest('input,select,textarea,.px-panel')) return;
-    const before = pipelineScroll.scrollLeft;
-    const remaining = pipelineScroll.scrollWidth - pipelineScroll.clientWidth - before;
-    if (deltaY > 0 ? remaining <= 1 : before <= 1) return;
-    if (!event.cancelable) return;
-
-    const lineHeight = parseFloat(getComputedStyle(pipelineScroll).lineHeight) || 16;
-    const scale = deltaMode === 1 ? lineHeight : deltaMode === 2 ? pipelineScroll.clientWidth : 1;
-    pipelineScroll.scrollLeft += deltaY * scale;
-    event.preventDefault();
-  }, { passive: false });
-
   pipelineScroll.addEventListener('pointerdown', (event) => {
     if (pan || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return;
     if (!pipelineScroll.classList.contains('is-scrollable') ||
