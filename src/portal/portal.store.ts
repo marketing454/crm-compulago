@@ -677,7 +677,33 @@ export class PortalStore implements OnApplicationShutdown {
       if (!record) return 'missing';
       if (record.estado !== origin && record.estado !== stage) return 'conflict';
 
+      const reverted = form.revertido === '1' || form.revertido === true;
       let billing: { orden_compra: string; fecha_facturacion: string; numero_factura: string } | undefined;
+      let purchaseOrder: { orden_compra: string } | undefined;
+      const fromOrderOrigin = forecastStageStates.ES.includes(origin) || origin === 'POC';
+      if (fromOrderOrigin && stage === 'CO') {
+        const savedOrder = String(record.orden_compra ?? '').trim();
+        if (!Object.hasOwn(form, 'orden_compra')) {
+          if (reverted && savedOrder) {
+            purchaseOrder = { orden_compra: savedOrder };
+          } else {
+            return record.estado === origin
+              ? { kind: 'purchase-order-required', purchaseOrder: { orden_compra: savedOrder } } as const
+              : 'conflict';
+          }
+        } else {
+          const submittedOrder = typeof form.orden_compra === 'string' ? form.orden_compra.trim() : '';
+          if (!submittedOrder || submittedOrder.length > 80) {
+            throw new OperationError('Ingresa el número de orden de compra con hasta 80 caracteres.');
+          }
+          if (record.estado === stage) {
+            return submittedOrder === savedOrder
+              ? { kind: 'purchase-order-saved', purchaseOrder: { orden_compra: savedOrder } } as const
+              : 'conflict';
+          }
+          purchaseOrder = { orden_compra: submittedOrder };
+        }
+      }
       if (origin === 'PF' && stage === 'F') {
         const fields = ['orden_compra', 'fecha_facturacion', 'numero_factura'] as const;
         const saved = {
@@ -709,10 +735,12 @@ export class PortalStore implements OnApplicationShutdown {
         billing = submitted;
       }
       if (record.estado === stage) return 'saved';
-      const reverted = form.revertido === '1' || form.revertido === true;
       if (billing) {
         await db.execute('UPDATE oportunidades SET estado=?,orden_compra=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
           [stage, billing.orden_compra, billing.fecha_facturacion, billing.numero_factura, id]);
+      } else if (purchaseOrder) {
+        await db.execute('UPDATE oportunidades SET estado=?,orden_compra=? WHERE id=?',
+          [stage, purchaseOrder.orden_compra, id]);
       } else {
         await db.execute('UPDATE oportunidades SET estado=? WHERE id=?', [stage, id]);
       }
@@ -725,7 +753,9 @@ export class PortalStore implements OnApplicationShutdown {
           ip,
         ],
       );
-      return billing ? { kind: 'billed', billing } as const : 'saved';
+      if (billing) return { kind: 'billed', billing } as const;
+      if (purchaseOrder) return { kind: 'purchase-order-saved', purchaseOrder } as const;
+      return 'saved';
     });
   }
 

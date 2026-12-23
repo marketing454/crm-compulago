@@ -321,14 +321,32 @@ if (editableBoard) {
   const feedback = document.querySelector('[data-pipeline-feedback]');
   const undoBtn = editableBoard.closest('.account-pipeline-page')?.querySelector('[data-pipeline-undo]');
   const stages = [...editableBoard.querySelectorAll('[data-account-stage]')];
-  const moveDialog = document.querySelector(forecast ? '#opportunity-billing-dialog' : '#account-opening');
-  const detailsForm = moveDialog?.querySelector('form');
-  const detailsError = detailsForm?.querySelector('[data-move-error]');
-  const detailsSave = detailsForm?.querySelector('[data-move-save]');
-  const detailsCancel = [...(detailsForm?.querySelectorAll('[data-move-cancel]') ?? [])];
-  const detailsFields = forecast ? ['orden_compra', 'fecha_facturacion', 'numero_factura']
-    : ['contacto_nombre', 'contacto_telefono', 'contacto_correo', 'contacto_cargo'];
-  const requiredCode = forecast ? 'FACTURACION_REQUERIDA' : 'APERTURA_CONTACTO_REQUERIDO';
+  const transitionDialogs = forecast
+    ? [
+        {
+          dialog: document.querySelector('#opportunity-order-dialog'),
+          fields: ['orden_compra'],
+          code: 'ORDEN_COMPRA_REQUERIDA',
+          payloadKey: 'purchaseOrder',
+          matches: (source, destination) => (source === 'ES' || source === 'POC') && destination === 'CO',
+        },
+        {
+          dialog: document.querySelector('#opportunity-billing-dialog'),
+          fields: ['orden_compra', 'fecha_facturacion', 'numero_factura'],
+          code: 'FACTURACION_REQUERIDA',
+          payloadKey: 'billing',
+          matches: (source, destination) => source === 'PF' && destination === 'F',
+        },
+      ]
+    : [
+        {
+          dialog: document.querySelector('#account-opening'),
+          fields: ['contacto_nombre', 'contacto_telefono', 'contacto_correo', 'contacto_cargo'],
+          code: 'APERTURA_CONTACTO_REQUERIDO',
+          payloadKey: 'contact',
+          matches: (source, destination) => source === 'NUEVO' && destination === 'APERTURA',
+        },
+      ];
   const undoStack = [];
   let drag;
   let pendingMove;
@@ -341,6 +359,10 @@ if (editableBoard) {
 
   function stageTitle(stageEl) {
     return stageEl?.querySelector('h2')?.textContent?.trim() || stageEl?.dataset.accountStage || '';
+  }
+
+  function stageSubtitleOrTitle(stageEl) {
+    return stageEl?.querySelector('.account-stage-subtitle')?.textContent?.trim() || stageTitle(stageEl);
   }
 
   function cardSummary(card) {
@@ -387,59 +409,82 @@ if (editableBoard) {
     if (last) void revertEntry(last);
   });
 
+  function transitionFor(source, destination) {
+    return transitionDialogs.find((config) => config.dialog && config.matches(source, destination));
+  }
+
   function needsMoveDetails(source, destination) {
-    return forecast ? source === 'PF' && destination === 'F' : source === 'NUEVO' && destination === 'APERTURA';
+    return Boolean(transitionFor(source, destination));
   }
 
-  function syncDetailsForm() {
-    detailsSave.disabled = savingDetails || !detailsForm.matches(':valid');
-    for (const button of detailsCancel) button.disabled = savingDetails;
+  function syncDetailsForm(config) {
+    const form = config?.dialog?.querySelector('form');
+    if (!form) return;
+    const saveBtn = form.querySelector('[data-move-save]');
+    const cancelBtns = [...form.querySelectorAll('[data-move-cancel]')];
+    saveBtn.disabled = savingDetails || !form.matches(':valid');
+    for (const button of cancelBtns) button.disabled = savingDetails;
   }
 
-  function openMoveDialog(card, target, fields, trigger) {
-    if (moveDialog.open) return;
-    pendingMove = { card, target, trigger };
-    detailsForm.reset();
-    for (const field of detailsFields) {
-      const control = detailsForm.elements.namedItem(field);
+  function openMoveDialog(config, card, source, target, fields, trigger) {
+    const dialog = config?.dialog;
+    if (!dialog || dialog.open) return;
+    const form = dialog.querySelector('form');
+    const errorEl = form.querySelector('[data-move-error]');
+    pendingMove = { config, card, target, trigger };
+    form.reset();
+    for (const field of config.fields) {
+      const control = form.elements.namedItem(field);
+      if (!control) continue;
       control.value = fields?.[forecast ? field : field.slice('contacto_'.length)] ?? '';
       control.dispatchEvent(new Event('change'));
     }
-    moveDialog.querySelector('[data-move-title]').textContent = card.querySelector('[data-pipeline-card-name]').textContent;
-    const nit = moveDialog.querySelector('[data-move-nit]');
+    dialog.querySelector('[data-move-title]').textContent = card.querySelector('[data-pipeline-card-name]').textContent;
+    const originLabel = dialog.querySelector('[data-move-origin-label]');
+    if (originLabel) originLabel.textContent = stageSubtitleOrTitle(source);
+    const nit = dialog.querySelector('[data-move-nit]');
     nit.textContent = card.dataset.boardNit;
     nit.hidden = !card.dataset.boardNit;
-    detailsError.hidden = true;
-    moveDialog.showModal();
-    syncDetailsForm();
+    errorEl.hidden = true;
+    dialog.showModal();
+    syncDetailsForm(config);
   }
 
-  detailsForm?.addEventListener('input', syncDetailsForm);
-  detailsForm?.addEventListener('change', syncDetailsForm);
-  for (const button of detailsCancel) button.addEventListener('click', () => moveDialog.close());
-  moveDialog?.addEventListener('cancel', (event) => {
-    if (savingDetails) event.preventDefault();
-  });
-  moveDialog?.addEventListener('close', () => {
-    if (pendingMove) (pendingMove.card.hidden ? editableBoard : pendingMove.trigger).focus();
-    pendingMove = undefined;
-  });
-  detailsForm?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!pendingMove || savingDetails) return;
-    const data = new FormData(detailsForm);
-    savingDetails = true;
-    detailsError.hidden = true;
-    detailsForm.inert = true;
-    syncDetailsForm();
-    try {
-      if (await moveCard(pendingMove.card, pendingMove.target, data)) moveDialog.close();
-    } finally {
-      savingDetails = false;
-      detailsForm.inert = false;
-      syncDetailsForm();
-    }
-  });
+  for (const config of transitionDialogs) {
+    const dialog = config.dialog;
+    if (!dialog) continue;
+    const form = dialog.querySelector('form');
+    const errorEl = form.querySelector('[data-move-error]');
+    const cancelBtns = [...form.querySelectorAll('[data-move-cancel]')];
+    form.addEventListener('input', () => syncDetailsForm(config));
+    form.addEventListener('change', () => syncDetailsForm(config));
+    for (const button of cancelBtns) button.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', (event) => {
+      if (savingDetails) event.preventDefault();
+    });
+    dialog.addEventListener('close', () => {
+      if (pendingMove?.config === config) {
+        (pendingMove.card.hidden ? editableBoard : pendingMove.trigger).focus();
+        pendingMove = undefined;
+      }
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!pendingMove || pendingMove.config !== config || savingDetails) return;
+      const data = new FormData(form);
+      savingDetails = true;
+      errorEl.hidden = true;
+      form.inert = true;
+      syncDetailsForm(config);
+      try {
+        if (await moveCard(pendingMove.card, pendingMove.target, data, { errorEl })) dialog.close();
+      } finally {
+        savingDetails = false;
+        form.inert = false;
+        syncDetailsForm(config);
+      }
+    });
+  }
 
   async function moveCard(card, target, detailsData, options = {}) {
     const source = card.closest('[data-account-stage]');
@@ -456,7 +501,8 @@ if (editableBoard) {
     const fromLabel = stageTitle(source);
     const toLabel = stageTitle(target);
     const recordLabel = cardSummary(card);
-    const requiresCheck = !isRevert && needsMoveDetails(sourceStageCode, status);
+    const transition = !isRevert ? transitionFor(sourceStageCode, status) : undefined;
+    const requiresCheck = Boolean(transition);
     controls.open = false;
     const trigger = controls.querySelector('summary');
     const placeCard = () => {
@@ -495,8 +541,8 @@ if (editableBoard) {
         body: data,
       });
       const result = await response.json();
-      if (requiresCheck && result.code === requiredCode && !detailsData) {
-        openMoveDialog(card, target, forecast ? result.billing : result.contact, trigger);
+      if (transition && result.code === transition.code && !detailsData) {
+        openMoveDialog(transition, card, source, target, result[transition.payloadKey], trigger);
         return false;
       }
       if (!response.ok) {
@@ -504,6 +550,13 @@ if (editableBoard) {
         throw new Error(failure);
       }
       if (requiresCheck) placeCard();
+      if (result.purchaseOrder?.orden_compra) {
+        const field = card.querySelector('[data-card-field="order"]');
+        if (field) {
+          field.textContent = field.title = result.purchaseOrder.orden_compra;
+          field.parentElement.hidden = false;
+        }
+      }
       if (result.billing) {
         const billingValues = {
           order: result.billing.orden_compra,
@@ -512,6 +565,7 @@ if (editableBoard) {
         };
         for (const [key, value] of Object.entries(billingValues)) {
           const field = card.querySelector('[data-card-field="' + key + '"]');
+          if (!field) continue;
           field.textContent = field.title = value;
           field.parentElement.hidden = false;
         }
@@ -557,9 +611,9 @@ if (editableBoard) {
         refreshPipeline();
       }
       if (restoreFocus) trigger.focus();
-      if (detailsData) {
-        detailsError.textContent = failure;
-        detailsError.hidden = false;
+      if (detailsData && options.errorEl) {
+        options.errorEl.textContent = failure;
+        options.errorEl.hidden = false;
       } else {
         announce(failure, true);
         window.CrmToast?.show({

@@ -618,7 +618,32 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <button type="submit" class="pipeline-tool">Aplicar</button>
       </form>
       ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
-  }) + opportunityBillingDialog() + (superAdmin ? pipelineHistoryDialog(true, token) : '');
+  }) + opportunityPurchaseOrderDialog() + opportunityBillingDialog() + (superAdmin ? pipelineHistoryDialog(true, token) : '');
+}
+
+function opportunityPurchaseOrderDialog() {
+  return `<dialog id="opportunity-order-dialog" class="pipeline-transition-dialog" aria-labelledby="order-dialog-title" aria-describedby="order-dialog-description">
+    <form>
+      <div class="account-opening-head">
+        <h2 id="order-dialog-title">Registrar orden de compra</h2>
+        <button type="button" class="icon-btn" data-move-cancel aria-label="Cerrar">${icon('X')}</button>
+      </div>
+      <div class="account-opening-body">
+        <div class="account-opening-preview">
+          <div class="account-opening-account">${icon('ReceiptText')}<strong data-move-title></strong></div>
+          <div class="account-opening-preview-meta"><span data-move-origin-label>Estudio</span>${icon('ArrowRight')}<span>Con orden de compra</span><b data-move-nit hidden></b></div>
+        </div>
+        <p id="order-dialog-description">Ingresa el número de orden de compra para mover esta oportunidad a Con orden de compra.</p>
+        <p class="account-opening-error" data-move-error role="alert" hidden></p>
+        <label><span>Número de orden de compra <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="orden_compra" required maxlength="80" pattern=".*\\S.*" title="Ingresa un número de orden de compra válido." placeholder="Ej. OC-2026-001" autofocus></label>
+      </div>
+      <div class="account-opening-actions">
+        <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
+        <button type="submit" data-move-save disabled>Guardar y mover</button>
+      </div>
+    </form>
+  </dialog>`;
 }
 
 function opportunityBillingDialog() {

@@ -393,3 +393,40 @@ test('revertir movimientos registra auditoría de reversión y pipelineMoveHisto
   assert.equal(history[1].canRevert, false);
   assert.equal(history[1].revertTarget, 'CO');
 });
+
+test('Estudio y Por orden de compra exigen número de orden de compra obligatorio al pasar a CO', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const user = profile('EJECUTIVO_CORP');
+  for (const origin of ['ES', 'NUEVA', 'POC']) {
+    let current = { estado: origin, orden_compra: null, fecha_facturacion: null, numero_factura: null };
+    const writes = [];
+    store.transaction = async (work) => work({
+      execute: async (sql, params) => {
+        if (sql.startsWith('SELECT estado')) return [[current]];
+        writes.push({ sql, params });
+        if (sql.startsWith('UPDATE oportunidades')) {
+          const [estado, orden_compra] = params;
+          current = { ...current, estado, orden_compra };
+        }
+        return [{}];
+      },
+    });
+    const move = (form) => store.moveOpportunity(user, 30, origin, 'CO', '127.0.0.1', form);
+    assert.deepEqual(await move(), { kind: 'purchase-order-required', purchaseOrder: { orden_compra: '' } });
+    await assert.rejects(move({ orden_compra: '   ' }), /número de orden de compra/);
+    await assert.rejects(move({ orden_compra: 'X'.repeat(81) }), /número de orden de compra/);
+    assert.equal(writes.length, 0);
+
+    assert.deepEqual(await move({ orden_compra: ' OC-2026-88 ' }), {
+      kind: 'purchase-order-saved',
+      purchaseOrder: { orden_compra: 'OC-2026-88' },
+    });
+    assert.deepEqual(writes[0].params, ['CO', 'OC-2026-88', 30]);
+    assert.equal(writes[1].params[1], 'OPORTUNIDADES_ESTADO');
+    assert.deepEqual(await move({ orden_compra: 'OC-2026-88' }), {
+      kind: 'purchase-order-saved',
+      purchaseOrder: { orden_compra: 'OC-2026-88' },
+    });
+    assert.equal(await move({ orden_compra: 'OC-OTRA' }), 'conflict');
+  }
+});

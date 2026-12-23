@@ -730,6 +730,9 @@ class PortalController {
     }
     if (result === 'missing') return reply.code(404).send({ message: 'La oportunidad ya no está disponible.' });
     if (result === 'conflict') return reply.code(409).send({ message: 'La etapa cambió. Recarga el embudo antes de mover esta oportunidad.' });
+    if (typeof result === 'object' && result.kind === 'purchase-order-required') {
+      return reply.code(422).send({ code: 'ORDEN_COMPRA_REQUERIDA', purchaseOrder: result.purchaseOrder });
+    }
     if (typeof result === 'object' && result.kind === 'billing-required') {
       return reply.code(422).send({ code: 'FACTURACION_REQUERIDA', billing: result.billing });
     }
@@ -741,7 +744,8 @@ class PortalController {
       status: stage,
       previous: origin,
       reverted,
-      ...(typeof result === 'object' ? { billing: result.billing } : {}),
+      ...(typeof result === 'object' && 'billing' in result ? { billing: result.billing } : {}),
+      ...(typeof result === 'object' && 'purchaseOrder' in result ? { purchaseOrder: result.purchaseOrder } : {}),
     });
   }
 

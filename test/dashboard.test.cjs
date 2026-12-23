@@ -345,6 +345,7 @@ test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () 
   const forecastLeader = forecastPipeline(leader, { filters: {}, executives: [], opportunities: [] }, 'tok');
 
   assert.match(forecastAdmin, /data-pipeline-undo/);
+  assert.match(forecastAdmin, /id="opportunity-order-dialog"/);
   assert.match(forecastAdmin, /data-open-pipeline-history/);
   assert.match(forecastAdmin, /id="pipeline-history-dialog"/);
   assert.match(forecastAdmin, /data-history-url="\/app\/oportunidades\/forecast\/historial"/);
