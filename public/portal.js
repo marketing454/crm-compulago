@@ -332,10 +332,10 @@ if (editableBoard) {
         },
         {
           dialog: document.querySelector('#opportunity-billing-dialog'),
-          fields: ['orden_compra', 'fecha_facturacion', 'numero_factura'],
+          fields: ['orden_ensamble', 'fecha_facturacion', 'numero_factura'],
           code: 'FACTURACION_REQUERIDA',
           payloadKey: 'billing',
-          matches: (source, destination) => source === 'PF' && destination === 'F',
+          matches: (source, destination) => source !== 'F' && destination === 'F',
         },
       ]
     : [
@@ -362,6 +362,7 @@ if (editableBoard) {
   }
 
   function stageSubtitleOrTitle(stageEl) {
+    if (stageEl?.dataset.accountStage === 'PERDIDA') return stageTitle(stageEl);
     return stageEl?.querySelector('.account-stage-subtitle')?.textContent?.trim() || stageTitle(stageEl);
   }
 
@@ -559,7 +560,7 @@ if (editableBoard) {
       }
       if (result.billing) {
         const billingValues = {
-          order: result.billing.orden_compra,
+          'assembly-order': result.billing.orden_ensamble,
           invoice: result.billing.numero_factura,
           'invoice-date': result.billing.fecha_facturacion.split('-').reverse().join('/'),
         };

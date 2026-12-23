@@ -220,7 +220,7 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   assert.match(html, /data-account-stage="F"[\s\S]*?Venta histórica/);
   assert.match(html, /data-account-stage="PERDIDA"[\s\S]*?Oportunidad perdida/);
   const billing = html.match(/<dialog id="opportunity-billing-dialog"[\s\S]*?<\/dialog>/)[0];
-  assert.match(billing, /name="orden_compra" required maxlength="80"/);
+  assert.match(billing, /name="orden_ensamble" required maxlength="80"/);
   assert.match(billing, /name="fecha_facturacion" type="date" required/);
   assert.match(billing, /name="numero_factura" required maxlength="80"/);
   assert.match(html, /\/portal\/oportunidades\?desde=2026-01-01&amp;categoria=SALUD&amp;etapa=PERDIDA/);
@@ -346,6 +346,8 @@ test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () 
 
   assert.match(forecastAdmin, /data-pipeline-undo/);
   assert.match(forecastAdmin, /id="opportunity-order-dialog"/);
+  assert.match(forecastAdmin, /id="opportunity-billing-dialog"[\s\S]*?Número de orden de ensamble[\s\S]*?name="orden_ensamble"/);
+  assert.doesNotMatch(forecastAdmin.match(/id="opportunity-billing-dialog"[\s\S]*?<\/dialog>/)[0], /orden de compra|name="orden_compra"/);
   assert.match(forecastAdmin, /data-open-pipeline-history/);
   assert.match(forecastAdmin, /id="pipeline-history-dialog"/);
   assert.match(forecastAdmin, /data-history-url="\/app\/oportunidades\/forecast\/historial"/);

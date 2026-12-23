@@ -344,7 +344,7 @@ function opportunityFields(
   const controls = (content: string, layout = '') =>
     `<div class="account-create-grid opportunity-grid${layout ? ' ' + layout : ''}">${content}</div>`;
   const probability = opportunityProbability(op ? op.dias : 0);
-  const billingOpen = attempt && (values?.orden_compra || values?.fecha_facturacion || values?.numero_factura);
+  const billingOpen = attempt && (values?.orden_compra || values?.orden_ensamble || values?.fecha_facturacion || values?.numero_factura);
   return (attempt ? `<p class="account-create-error" role="alert">${e(attempt.message)}</p>` : '') +
     createFormSection('opportunity-identification', 'Identificación', 'Building2', controls(
       picker +
@@ -378,6 +378,7 @@ function opportunityFields(
       <summary><h2 id="opportunity-billing"><span>${icon('ReceiptText')}</span>Información adicional</h2></summary>
       ${controls(
         input('Número de orden de compra', 'orden_compra', values?.orden_compra, 'text', 'maxlength="80"') +
+        input('Número de orden de ensamble', 'orden_ensamble', values?.orden_ensamble, 'text', 'maxlength="80"') +
         input('Fecha de facturación', 'fecha_facturacion', values?.fecha_facturacion, 'date', '') +
         input('Número de factura', 'numero_factura', values?.numero_factura, 'text', 'maxlength="80"'),
       )}
@@ -678,7 +679,7 @@ export async function modulePage(
   if (key === 'oportunidades') {
     const [op] = id
       ? await store.query(
-          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.numero_factura,o.tienda,o.asignada_por_equipo,o.razon_social,
+          `SELECT o.cliente_id,o.lineas_solucion,o.descripcion,o.valor_estimado,o.estado,o.orden_compra,o.orden_ensamble,o.numero_factura,o.tienda,o.asignada_por_equipo,o.razon_social,
             DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,
             DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,
             DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') creado,${opportunityAge} dias

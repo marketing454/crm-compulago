@@ -96,7 +96,17 @@ export class PortalStore implements OnApplicationShutdown {
   }
 
   async readiness(withSessions: boolean) {
-    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    const [assemblyOrder] = await this.query(
+      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='orden_ensamble'",
+    );
+    if (!assemblyOrder) {
+      try {
+        await this.query('ALTER TABLE oportunidades ADD COLUMN IF NOT EXISTS orden_ensamble VARCHAR(80) NULL AFTER orden_compra');
+      } catch {
+        throw new Error('Aplica orden-ensamble-oportunidades.sql para habilitar el campo orden_ensamble en oportunidades.');
+      }
+    }
+    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.orden_ensamble, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
     const [optionalClosing] = await this.query(
       "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='fecha_cierre' AND IS_NULLABLE='YES'",
     );
@@ -669,7 +679,7 @@ export class PortalStore implements OnApplicationShutdown {
     return this.transaction(async (db) => {
       const team = canViewCommercialTeam(user);
       const [[record]] = await db.execute<RowDataPacket[]>(
-        "SELECT estado,orden_compra,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades o WHERE id=?" +
+        "SELECT estado,orden_compra,orden_ensamble,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades o WHERE id=?" +
           ' AND ' + executiveOpportunitySql +
           (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') + ' FOR UPDATE',
         team ? [id] : [id, user.id],
@@ -678,7 +688,7 @@ export class PortalStore implements OnApplicationShutdown {
       if (record.estado !== origin && record.estado !== stage) return 'conflict';
 
       const reverted = form.revertido === '1' || form.revertido === true;
-      let billing: { orden_compra: string; fecha_facturacion: string; numero_factura: string } | undefined;
+      let billing: { orden_ensamble: string; fecha_facturacion: string; numero_factura: string } | undefined;
       let purchaseOrder: { orden_compra: string } | undefined;
       const fromOrderOrigin = forecastStageStates.ES.includes(origin) || origin === 'POC';
       if (fromOrderOrigin && stage === 'CO') {
@@ -704,40 +714,45 @@ export class PortalStore implements OnApplicationShutdown {
           purchaseOrder = { orden_compra: submittedOrder };
         }
       }
-      if (origin === 'PF' && stage === 'F') {
-        const fields = ['orden_compra', 'fecha_facturacion', 'numero_factura'] as const;
+      if (stage === 'F' && !forecastStageStates.F.includes(origin)) {
+        const fields = ['orden_ensamble', 'fecha_facturacion', 'numero_factura'] as const;
         const saved = {
-          orden_compra: String(record.orden_compra ?? ''),
+          orden_ensamble: String(record.orden_ensamble ?? '').trim(),
           fecha_facturacion: String(record.fecha_facturacion ?? ''),
-          numero_factura: String(record.numero_factura ?? ''),
+          numero_factura: String(record.numero_factura ?? '').trim(),
         };
         if (!fields.some((key) => Object.hasOwn(form, key))) {
-          return record.estado === origin ? { kind: 'billing-required', billing: saved } as const : 'conflict';
+          if (reverted && saved.orden_ensamble && validOpportunityDate(saved.fecha_facturacion) && saved.numero_factura) {
+            billing = saved;
+          } else {
+            return record.estado === origin ? { kind: 'billing-required', billing: saved } as const : 'conflict';
+          }
+        } else {
+          const field = (key: typeof fields[number]) => typeof form[key] === 'string' ? form[key].trim() : '';
+          const submitted = {
+            orden_ensamble: field('orden_ensamble'),
+            fecha_facturacion: field('fecha_facturacion'),
+            numero_factura: field('numero_factura'),
+          };
+          if (!submitted.orden_ensamble || submitted.orden_ensamble.length > 80) {
+            throw new OperationError('Ingresa el número de orden de ensamble con hasta 80 caracteres.');
+          }
+          if (!validOpportunityDate(submitted.fecha_facturacion)) {
+            throw new OperationError('Ingresa una fecha de facturación válida.');
+          }
+          if (!submitted.numero_factura || submitted.numero_factura.length > 80) {
+            throw new OperationError('Ingresa el número de factura con hasta 80 caracteres.');
+          }
+          if (record.estado === stage) {
+            return fields.every((key) => submitted[key] === saved[key]) ? { kind: 'billed', billing: saved } as const : 'conflict';
+          }
+          billing = submitted;
         }
-        const field = (key: typeof fields[number]) => typeof form[key] === 'string' ? form[key].trim() : '';
-        const submitted = {
-          orden_compra: field('orden_compra'),
-          fecha_facturacion: field('fecha_facturacion'),
-          numero_factura: field('numero_factura'),
-        };
-        if (!submitted.orden_compra || submitted.orden_compra.length > 80) {
-          throw new OperationError('Ingresa el número de orden de compra con hasta 80 caracteres.');
-        }
-        if (!validOpportunityDate(submitted.fecha_facturacion)) {
-          throw new OperationError('Ingresa una fecha de facturación válida.');
-        }
-        if (!submitted.numero_factura || submitted.numero_factura.length > 80) {
-          throw new OperationError('Ingresa el número de factura con hasta 80 caracteres.');
-        }
-        if (record.estado === stage) {
-          return fields.every((key) => submitted[key] === saved[key]) ? { kind: 'billed', billing: saved } as const : 'conflict';
-        }
-        billing = submitted;
       }
       if (record.estado === stage) return 'saved';
       if (billing) {
-        await db.execute('UPDATE oportunidades SET estado=?,orden_compra=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
-          [stage, billing.orden_compra, billing.fecha_facturacion, billing.numero_factura, id]);
+        await db.execute('UPDATE oportunidades SET estado=?,orden_ensamble=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
+          [stage, billing.orden_ensamble, billing.fecha_facturacion, billing.numero_factura, id]);
       } else if (purchaseOrder) {
         await db.execute('UPDATE oportunidades SET estado=?,orden_compra=? WHERE id=?',
           [stage, purchaseOrder.orden_compra, id]);
@@ -803,7 +818,7 @@ export class PortalStore implements OnApplicationShutdown {
       canSeeOpportunities(user) ? this.query<RowDataPacket>(
         `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,o.asignada_por_equipo,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
-          o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.numero_factura,
+          o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.orden_ensamble,o.numero_factura,
           DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
           DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
           ${opportunityAge} dias,

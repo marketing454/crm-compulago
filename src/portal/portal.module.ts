@@ -1006,7 +1006,7 @@ class PortalController {
       `SELECT o.id,o.creado_en,COALESCE(u.nombre,o.asesor_nombre,'Asesor tienda') asesor,o.tienda,
        COALESCE(c.tax_id,o.nit_cc) nit_cc,COALESCE(NULLIF(c.nombre_empresa,''),c.nombre,o.razon_social) razon_social,
        o.contacto,o.telefono,o.correo,o.perfil,o.lineas_solucion,o.descripcion,o.fecha_cierre,o.estado,
-       o.valor_estimado,${opportunityAge} dias,o.orden_compra,o.fecha_facturacion,o.numero_factura
+       o.valor_estimado,${opportunityAge} dias,o.orden_compra,o.orden_ensamble,o.fecha_facturacion,o.numero_factura
        FROM oportunidades o LEFT JOIN usuarios u ON u.id=o.asesor_id LEFT JOIN usuarios c ON c.id=o.cliente_id
        ${where} ORDER BY o.id DESC`,
       params,
@@ -1029,6 +1029,7 @@ class PortalController {
       'Valor',
       'Probabilidad',
       'Número de orden de compra',
+      'Número de orden de ensamble',
       'Fecha de facturación',
       'Número de factura',
     ];
@@ -1053,6 +1054,7 @@ class PortalController {
           r.valor_estimado,
           opportunityProbability(r.dias)?.label,
           r.orden_compra,
+          r.orden_ensamble,
           r.fecha_facturacion,
           r.numero_factura,
         ]

@@ -218,12 +218,13 @@ export async function operate(
         closeDate,
         status,
         field('orden_compra', 80, true) || null,
+        field('orden_ensamble', 80, true) || null,
         invoiceDate || null,
         field('numero_factura', 80, true) || null,
       ];
       if (existing) {
         await write(
-          'UPDATE oportunidades SET cliente_id=?,nit_cc=?,razon_social=?,lineas_solucion=?,descripcion=?,valor_estimado=?,fecha_cierre=?,estado=?,orden_compra=?,fecha_facturacion=?,numero_factura=?,asesor_id=? WHERE id=?',
+          'UPDATE oportunidades SET cliente_id=?,nit_cc=?,razon_social=?,lineas_solucion=?,descripcion=?,valor_estimado=?,fecha_cierre=?,estado=?,orden_compra=?,orden_ensamble=?,fecha_facturacion=?,numero_factura=?,asesor_id=? WHERE id=?',
           [...values, existing.asesor_id ?? user.id, id],
         );
       } else {
@@ -231,7 +232,7 @@ export async function operate(
         const assignedByTeam = mustAssignCommercialExecutive(user);
         const advisor = assignedByTeam ? await assignedExecutive() : b2bStore ? null : user.id;
         id = await write(
-          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,fecha_facturacion,numero_factura,asesor_id,creada_por,tienda,asesor_nombre,asignada_por_equipo,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
+          "INSERT INTO oportunidades(cliente_id,nit_cc,razon_social,lineas_solucion,descripcion,valor_estimado,fecha_cierre,estado,orden_compra,orden_ensamble,fecha_facturacion,numero_factura,asesor_id,creada_por,tienda,asesor_nombre,asignada_por_equipo,contacto,telefono,correo) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','','')",
           [...values, advisor, user.id, b2bStore ? 'B2B Store' : null, b2bStore ? user.nombre : null, Number(assignedByTeam)],
         );
       }

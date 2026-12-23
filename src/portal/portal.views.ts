@@ -584,6 +584,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${pipelineCardField('closing', 'Cierre previsto', displayDate(row.fecha_cierre) || 'Sin fecha')}
           ${pipelineCardField('probability', 'Probabilidad', probability ? probability.label + ' · ' + probability.days + (probability.days === 1 ? ' día' : ' días') : '')}
           ${pipelineCardField('order', 'Orden de compra', row.orden_compra, !row.orden_compra)}
+          ${pipelineCardField('assembly-order', 'Orden de ensamble', row.orden_ensamble, !row.orden_ensamble)}
           ${pipelineCardField('invoice', 'Factura', row.numero_factura, !row.numero_factura)}
           ${pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion), !row.fecha_facturacion)}
           ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
@@ -656,13 +657,16 @@ function opportunityBillingDialog() {
       <div class="account-opening-body">
         <div class="account-opening-preview">
           <div class="account-opening-account">${icon('ReceiptText')}<strong data-move-title></strong></div>
-          <div class="account-opening-preview-meta"><span>Por facturar</span>${icon('ArrowRight')}<span>Facturado</span><b data-move-nit hidden></b></div>
+          <div class="account-opening-preview-meta"><span data-move-origin-label>Por facturar</span>${icon('ArrowRight')}<span>Facturado</span><b data-move-nit hidden></b></div>
         </div>
         <p id="billing-dialog-description">Completa los datos de facturación para guardar el cambio de etapa.</p>
         <p class="account-opening-error" data-move-error role="alert" hidden></p>
-        <label>Número de orden de compra<input name="orden_compra" required maxlength="80" autofocus></label>
-        <label>Fecha de facturación<input name="fecha_facturacion" type="date" required></label>
-        <label>Número de factura<input name="numero_factura" required maxlength="80"></label>
+        <label><span>Número de orden de ensamble <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="orden_ensamble" required maxlength="80" pattern=".*\\S.*" title="Ingresa un número de orden de ensamble válido." placeholder="Ej. OE3340638" autofocus></label>
+        <label><span>Fecha de facturación <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="fecha_facturacion" type="date" required></label>
+        <label><span>Número de factura <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="numero_factura" required maxlength="80" pattern=".*\\S.*" title="Ingresa un número de factura válido." placeholder="Ej. ECGC15151"></label>
       </div>
       <div class="account-opening-actions">
         <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
