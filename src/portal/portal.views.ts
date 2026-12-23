@@ -1,7 +1,7 @@
 import { commercialPriorities } from './commercial-priorities';
 import { icons } from 'lucide';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
-import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerId, commercialOpportunityOwnerId, corporateProfiles, isB2BStoreExecutive, isCommercialExecutive, isCorporateProfile, staffProfileLabel } from './corporate-profiles';
+import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerId, commercialOpportunityOwnerId, corporateProfiles, isB2BStoreExecutive, isCommercialExecutive, isCorporateProfile, isSuperAdmin, staffProfileLabel } from './corporate-profiles';
 import { User, Ticket, Benefit, PortalStore } from './portal.store';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath } from './module-access';
 import {
@@ -152,7 +152,13 @@ export function authenticatedPage(
   token: string,
   content: string,
   path: string,
-  toast?: { text: string; tone: 'ok' | 'info' | 'warn' },
+  toast?: {
+    title?: string;
+    text: string;
+    variant?: 'default' | 'success' | 'error' | 'warning';
+    tone?: 'ok' | 'info' | 'warn' | 'error';
+    highlightTitle?: boolean;
+  },
 ) {
   const client = user.rol === 'CLIENTE';
   const admin = user.rol === 'ADMIN';
@@ -232,8 +238,18 @@ export function authenticatedPage(
     .map((s) => s[0])
     .join('')
     .toUpperCase();
+  const toastVariant = toast
+    ? (toast.variant ?? (toast.tone === 'warn' ? 'warning' : toast.tone === 'error' ? 'error' : toast.tone === 'info' ? 'default' : 'success'))
+    : 'default';
+  const toastIconName = toastVariant === 'success'
+    ? 'CircleCheck'
+    : toastVariant === 'error'
+      ? 'CircleAlert'
+      : toastVariant === 'warning'
+        ? 'TriangleAlert'
+        : 'Info';
   const initialToast = toast
-    ? `<div class="toast ${toast.tone}" role="status">${icon(toast.tone === 'warn' ? 'CircleAlert' : toast.tone === 'info' ? 'Info' : 'CircleCheck')}<span>${e(toast.text)}</span><button type="button" class="toast-close" aria-label="Cerrar notificación">${icon('X')}</button></div>`
+    ? `<div class="toast toast--${toastVariant}" data-variant="${toastVariant}" role="status"><div class="toast-main"><span class="toast-icon" aria-hidden="true">${icon(toastIconName)}</span><div class="toast-copy">${toast.title ? `<h3 class="toast-title${toast.highlightTitle ? ' is-highlighted' : ''}">${e(toast.title)}</h3>` : ''}<p class="toast-message">${e(toast.text)}</p></div></div><div class="toast-actions"><button type="button" class="toast-close" aria-label="Cerrar notificación">${icon('X')}</button></div></div>`
     : '';
   const allFinderLinks =
     visibleGroups.flatMap((group) => [
@@ -269,7 +285,7 @@ export function authenticatedPage(
  <button class="shade" aria-label="Cerrar menú"></button>
  <div class="workspace${commercial ? ' commercial-page' : ''}"><header><button class="sidebar-control" id="unfold" type="button" aria-label="Expandir menú lateral" aria-controls="menu">${icon('PanelLeftOpen')}</button><button class="sidebar-control" id="toggle" type="button" aria-label="Abrir menú lateral" aria-expanded="false" aria-controls="menu">${icon('PanelLeftOpen')}</button>${path === '/dashboard' ? `<span class="co-breadcrumb-icon">${icon('LayoutDashboard')}</span>` : ''}<span>${e(breadcrumb)}</span> ${icon('ChevronRight')} <b>${e(title)}</b><button id="launch" aria-label="Buscar módulos" aria-haspopup="dialog">${icon('Search')}<span>Buscar módulos</span><kbd>Ctrl K</kbd></button>${notices}${accountLink}</header>
  <main>${secondaryNav}${content}</main></div>
- <div id="toasts" aria-live="polite" aria-atomic="false">${initialToast}</div>
+ <div id="toasts" data-position="bottom-right" aria-live="polite" aria-atomic="false">${initialToast}</div>
  <dialog id="detail-drawer" aria-labelledby="drawer-title"><div class="drawer-head"><div class="drawer-heading"><div class="drawer-title-row"><h2 id="drawer-title">Información</h2><span id="drawer-badge"></span></div><p id="drawer-sub"></p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar panel">${icon('X')}</button></div><div class="drawer-body" id="drawer-body"></div><div class="drawer-foot" id="drawer-foot"></div></dialog>
  <dialog id="confirm-modal" aria-labelledby="confirm-title" aria-describedby="confirm-desc"><div class="confirm-box"><div class="confirm-head"><i class="confirm-icon">${icon('TriangleAlert')}</i><div><h2 id="confirm-title">Confirmar acción</h2><p id="confirm-desc">¿Deseas continuar con esta acción?</p></div></div><div class="confirm-actions"><button type="button" class="ghost" data-cancel>Cancelar</button><button type="button" class="danger" data-ok>Confirmar</button></div></div></dialog>
  <dialog id="finder" aria-label="Buscar módulos"><div class="find-bar">${icon('Search')}<input id="term" placeholder="Buscar módulos y acciones…" aria-label="Buscar módulos y acciones" autocomplete="off" autofocus><button aria-label="Cerrar búsqueda">${icon('X')}</button></div>
@@ -336,10 +352,10 @@ function pipelineQuickLink(href: string, label: string, symbol: string) {
 }
 
 function pipelineBoard({
-  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', serverFiltered = false,
+  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', serverFiltered = false, historyButton = '',
 }: {
   forecast?: boolean; editable: boolean; title: string; count: number; stages: number;
-  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; serverFiltered?: boolean;
+  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; serverFiltered?: boolean; historyButton?: string;
 }) {
   const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
   const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
@@ -350,6 +366,8 @@ function pipelineBoard({
       <div class="pipeline-tools">
         <label class="pipeline-search">${icon('Search')}<input type="search" maxlength="180" data-pipeline-search placeholder="${search}" aria-label="${search}"></label>
         ${primaryAction}
+        ${editable ? `<button type="button" class="pipeline-tool pipeline-undo-btn" data-pipeline-undo hidden>${icon('Undo2')}<span>Deshacer</span></button>` : ''}
+        ${historyButton}
         <details class="pipeline-filters${serverFiltered ? ' has-filters' : ''}" data-pipeline-popover${serverFiltered ? ' data-server-filtered' : ''}>
           <summary class="pipeline-tool">${icon('SlidersHorizontal')}Filtros</summary>
           <div class="pipeline-filter-panel">
@@ -364,10 +382,51 @@ function pipelineBoard({
         </div>
       </div>
     </div>
-    <p class="pipeline-feedback" data-pipeline-feedback role="status"></p>
+    <p class="pipeline-feedback sr-only" data-pipeline-feedback role="status"></p>
     <div id="${board}" class="account-pipeline" data-account-pipeline${editable ? ' data-pipeline-editable' : ''}${forecast ? ' data-forecast-pipeline' : ''}
       role="region" aria-label="${forecast ? 'Pipeline de oportunidades' : 'Pipeline de cuentas'}" tabindex="0">${columns}</div>
   </div>`;
+}
+
+function pipelineHistoryDialog(forecast: boolean, token: string) {
+  const historyUrl = forecast ? '/app/oportunidades/forecast/historial' : '/app/cuentas/estado/historial';
+  const moveUrl = forecast ? '/app/oportunidades/forecast/mover' : '/app/cuentas/estado/mover';
+  const subtitle = forecast
+    ? 'Auditoría de movimientos y reversiones de etapas en Forecast'
+    : 'Auditoría de movimientos y reversiones de estados en Cuentas';
+  return `<dialog id="pipeline-history-dialog" class="pipeline-history-dialog" data-history-url="${historyUrl}" data-move-url="${moveUrl}" data-history-csrf="${e(token)}" data-history-kind="${forecast ? 'forecast' : 'accounts'}" aria-labelledby="pipeline-history-title">
+    <div class="pipeline-history-shell">
+      <div class="pipeline-history-head">
+        <div class="pipeline-history-heading">
+          <span class="pipeline-history-icon" aria-hidden="true">${icon('History')}</span>
+          <div>
+            <div class="pipeline-history-title-row">
+              <h2 id="pipeline-history-title">Historial de cambios</h2>
+              <span class="pipeline-history-role">SuperAdmin</span>
+            </div>
+            <p>${subtitle}</p>
+          </div>
+        </div>
+        <div class="pipeline-history-head-actions">
+          <button type="button" class="icon-btn" data-history-refresh title="Actualizar historial" aria-label="Actualizar historial">${icon('RotateCcw')}</button>
+          <button type="button" class="icon-btn" data-history-close aria-label="Cerrar historial">${icon('X')}</button>
+        </div>
+      </div>
+      <div class="pipeline-history-controls">
+        <label class="pipeline-history-search">${icon('Search')}<input type="search" data-history-search placeholder="Buscar por cuenta, ID, etapa o usuario…" aria-label="Buscar en el historial de cambios"></label>
+        <div class="pipeline-history-tabs" role="tablist" aria-label="Filtrar tipo de movimiento">
+          <button type="button" role="tab" aria-selected="true" data-history-filter="all">Todos</button>
+          <button type="button" role="tab" aria-selected="false" data-history-filter="moves">Movimientos</button>
+          <button type="button" role="tab" aria-selected="false" data-history-filter="reverts">Reversiones</button>
+        </div>
+        <span class="pipeline-history-count" data-history-count>0 registros</span>
+      </div>
+      <div class="pipeline-history-body" data-history-body>
+        <p class="pipeline-history-state" data-history-state>Cargando historial…</p>
+        <ol class="pipeline-history-list" data-history-list hidden></ol>
+      </div>
+    </div>
+  </dialog>`;
 }
 
 export function accountPipeline(accounts: Record<string, unknown>[], canEditAccount = false, token = '', user?: User) {
@@ -414,7 +473,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
       const movable = canMove && (canUseTeamAccounts || manage);
       const move = movable ? pipelineMove(id, row['Estado de cuenta'], token, '/app/cuentas/estado/mover',
         moveOptions, 'Mover cuenta') : '';
-      return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'}
+      return `<li class="pipeline-card" data-account-card data-record-id="${id}"${movable ? '' : ' data-pipeline-readonly'}
         data-board-name="${e([name, row.Empresa].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.NIT)}" data-board-type="${e(row.Tipo)}" data-board-segment="${e(row.Segmento)}">
         <div class="pipeline-card-title">
@@ -445,11 +504,14 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
       count: rows.length, cards, empty: 'Sin cuentas' });
   }).join('');
 
+  const superAdmin = Boolean(user && isSuperAdmin(user));
   return pipelineBoard({
     editable: canMove, title: 'Estado de cuentas', count: accounts.length, stages: stages.length, columns,
     list: canListAccounts ? '/portal/clientes' : '',
     primaryAction: canCreate ? `<button type="button" class="pipeline-tool pipeline-create-account" data-open-quick-account
       aria-haspopup="dialog" aria-controls="quick-account">${icon('Plus')}Crear cuenta</button>` : '',
+    historyButton: superAdmin ? `<button type="button" class="pipeline-tool pipeline-history-btn" data-open-pipeline-history
+      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}Historial</button>` : '',
     stageOptions: stages.map(([status]) => {
       const known = byStatus.has(status);
       return `<option value="${known ? e(status) : '__sin_estado'}">${e(known ? label(status) : status)}</option>`;
@@ -457,7 +519,7 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
     filters: `<label>Tipo<select data-pipeline-type><option value="">Todos</option>${companyTypes.map((value) => `<option value="${e(value)}">${e(value)}</option>`).join('')}</select></label>
       <label>Segmento<select data-pipeline-segment><option value="">Todos</option>${verticalSegments.map((value) => `<option value="${e(value)}">${e(segmentLabels[value] ?? label(value))}</option>`).join('')}</select></label>
       <button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>`,
-  }) + (canMove ? accountOpeningDialog() : '');
+  }) + (canMove ? accountOpeningDialog() : '') + (superAdmin ? pipelineHistoryDialog(false, token) : '');
 }
 
 export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStore['commercialSummary']>>, token: string) {
@@ -501,7 +563,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const ownerTooltip = advisorName && advisorName !== creatorName
         ? `Creada por ${creatorName} · Asignada a ${advisorName}`
         : `Creada por ${creatorName}`;
-      return `<li class="pipeline-card" data-account-card${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
+      return `<li class="pipeline-card" data-account-card data-record-id="${id}"${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
           ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
@@ -540,8 +602,11 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
   }).join('');
   const choice = (value: string | number, selected: unknown, label: unknown) =>
     `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
+  const superAdmin = isSuperAdmin(user);
   return pipelineBoard({
     forecast: true, editable: true, title: 'Forecast de oportunidades', count: included, stages: definitions.length, columns, list,
+    historyButton: superAdmin ? `<button type="button" class="pipeline-tool pipeline-history-btn" data-open-pipeline-history
+      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}Historial</button>` : '',
     stageOptions: definitions.map(([code, label]) => choice(code, undefined, code === 'PERDIDA' ? label : label + ' (' + code + ')')).join(''),
     serverFiltered: listParams.size > 0,
     filters: `<label>Probabilidad<select data-pipeline-probability><option value="">Todas</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option><option value="PERDIDA">Perdida</option></select></label>
@@ -553,7 +618,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <button type="submit" class="pipeline-tool">Aplicar</button>
       </form>
       ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
-  }) + opportunityBillingDialog();
+  }) + opportunityBillingDialog() + (superAdmin ? pipelineHistoryDialog(true, token) : '');
 }
 
 function opportunityBillingDialog() {

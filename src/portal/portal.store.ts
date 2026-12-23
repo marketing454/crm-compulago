@@ -10,9 +10,9 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
-import { OpportunityStage, opportunityAge, opportunityCreatedDay, parseOpportunityAmount, validOpportunityDate } from './opportunities';
+import { OpportunityStage, forecastStageStates, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityWorkflow, parseOpportunityAmount, validOpportunityDate } from './opportunities';
 import { crmEnv } from '../runtime-config';
-import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerId, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, type ManagedCorporateProfile } from './corporate-profiles';
+import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerId, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, staffProfileLabel, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
 
 export interface User extends RowDataPacket {
@@ -431,10 +431,16 @@ export class PortalStore implements OnApplicationShutdown {
         }
       }
 
+      const reverted = form.revertido === '1' || form.revertido === true;
       await db.execute('UPDATE usuarios SET tipo_cuenta=? WHERE id=?', [status, accountId]);
       await db.execute(
         'INSERT INTO audit_logs (user_id, event_type, description, ip_address) VALUES (?, ?, ?, ?)',
-        [user.id, 'CUENTA_ESTADO', `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}`, ip],
+        [
+          user.id,
+          reverted ? 'CUENTA_ESTADO_REVERTIDO' : 'CUENTA_ESTADO',
+          `Cuenta #${accountId} · ${current || 'Sin estado'} → ${status}${reverted ? ' (revertido)' : ''}`,
+          ip,
+        ],
       );
       return opportunityId === undefined ? 'saved' : { opportunityId };
     });
@@ -703,6 +709,7 @@ export class PortalStore implements OnApplicationShutdown {
         billing = submitted;
       }
       if (record.estado === stage) return 'saved';
+      const reverted = form.revertido === '1' || form.revertido === true;
       if (billing) {
         await db.execute('UPDATE oportunidades SET estado=?,orden_compra=?,fecha_facturacion=?,numero_factura=? WHERE id=?',
           [stage, billing.orden_compra, billing.fecha_facturacion, billing.numero_factura, id]);
@@ -711,7 +718,12 @@ export class PortalStore implements OnApplicationShutdown {
       }
       await db.execute(
         'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
-        [user.id, 'OPORTUNIDADES_ESTADO', `Oportunidad #${id} · ${record.estado} → ${stage}`, ip],
+        [
+          user.id,
+          reverted ? 'OPORTUNIDADES_ESTADO_REVERTIDO' : 'OPORTUNIDADES_ESTADO',
+          `Oportunidad #${id} · ${record.estado} → ${stage}${reverted ? ' (revertido)' : ''}`,
+          ip,
+        ],
       );
       return billing ? { kind: 'billed', billing } as const : 'saved';
     });
@@ -959,6 +971,134 @@ export class PortalStore implements OnApplicationShutdown {
     } catch {
       this.logger.warn(`No se pudo registrar el evento ${event}.`);
     }
+  }
+
+  async pipelineMoveHistory(kind: 'forecast' | 'accounts', limit = 100) {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+    const events = kind === 'forecast'
+      ? ['OPORTUNIDADES_ESTADO', 'OPORTUNIDADES_ESTADO_REVERTIDO']
+      : ['CUENTA_ESTADO', 'CUENTA_ESTADO_REVERTIDO'];
+    const logs = await this.query<RowDataPacket>(
+      `SELECT a.id, UNIX_TIMESTAMP(a.created_at) ts, a.event_type, a.description,
+        COALESCE(u.nombre, 'Sistema') usuario, u.rol, u.perfil_corporativo
+       FROM audit_logs a LEFT JOIN usuarios u ON u.id=a.user_id
+       WHERE a.event_type IN (?, ?)
+       ORDER BY a.id DESC LIMIT ${safeLimit}`,
+      events,
+    );
+    const pattern = kind === 'forecast'
+      ? /^Oportunidad #(\d+)\s*·\s*(.+?)\s*→\s*([^\s(]+)(?:\s*\((revertido)\))?$/u
+      : /^Cuenta #(\d+)\s*·\s*(.+?)\s*→\s*(.+?)(?:\s*\((revertido)\))?$/u;
+
+    const parsed = logs.map((row) => {
+      const desc = String(row.description ?? '');
+      const match = pattern.exec(desc);
+      const recordId = match ? Number(match[1]) : null;
+      const fromStage = match ? match[2].trim() : '';
+      const toStage = match ? match[3].trim() : '';
+      const reverted = row.event_type === events[1] || Boolean(match?.[4]);
+      return { row, desc, recordId, fromStage, toStage, reverted };
+    });
+
+    const ids = [...new Set(parsed.map((item) => item.recordId).filter((id): id is number => Boolean(id && id > 0)))];
+    const recordsById = new Map<number, { name: string; nit: string; currentStage: string }>();
+    if (ids.length) {
+      const placeholders = ids.map(() => '?').join(',');
+      if (kind === 'forecast') {
+        const rows = await this.query<RowDataPacket>(
+          `SELECT id, razon_social, nit_cc, estado FROM oportunidades WHERE id IN (${placeholders})`,
+          ids,
+        );
+        for (const r of rows) {
+          recordsById.set(Number(r.id), {
+            name: String(r.razon_social || 'Sin cuenta asociada'),
+            nit: String(r.nit_cc || ''),
+            currentStage: String(r.estado || ''),
+          });
+        }
+      } else {
+        const rows = await this.query<RowDataPacket>(
+          `SELECT id, COALESCE(NULLIF(nombre_empresa,''), nombre) nombre, tax_id, tipo_cuenta estado FROM usuarios WHERE id IN (${placeholders})`,
+          ids,
+        );
+        for (const r of rows) {
+          recordsById.set(Number(r.id), {
+            name: String(r.nombre || 'Cuenta sin nombre'),
+            nit: String(r.tax_id || ''),
+            currentStage: String(r.estado || ''),
+          });
+        }
+      }
+    }
+
+    const forecastStageOf = (state: string): OpportunityStage | null => {
+      if (isOpportunityWorkflowStage(state)) return state;
+      for (const [stage, states] of Object.entries(forecastStageStates) as [OpportunityStage, string[]][]) {
+        if (states.includes(state)) return stage;
+      }
+      return null;
+    };
+    const accountLabel = (value: string) =>
+      accountStatuses.includes(value) ? value.charAt(0) + value.slice(1).toLocaleLowerCase('es-CO') : (value || 'Sin estado');
+    const forecastLabel = (value: string) => {
+      const stage = forecastStageOf(value);
+      if (!stage) return value || '—';
+      return stage === 'PERDIDA' ? opportunityWorkflow.PERDIDA : `${stage} · ${opportunityWorkflow[stage]}`;
+    };
+    const formatTs = (ts: unknown) => {
+      const ms = Number(ts || 0) * 1000;
+      if (!Number.isFinite(ms) || ms <= 0) return '';
+      return new Intl.DateTimeFormat('es-CO', {
+        timeZone: 'America/Bogota',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(ms));
+    };
+
+    return parsed.map(({ row, desc, recordId, fromStage, toStage, reverted }) => {
+      const record = recordId ? recordsById.get(recordId) : undefined;
+      const currentStage = record?.currentStage ?? null;
+      const revertTarget = kind === 'forecast'
+        ? forecastStageOf(fromStage)
+        : (accountStatuses.includes(fromStage) ? fromStage : null);
+      const currentMatchesTo = Boolean(
+        currentStage &&
+        (kind === 'forecast'
+          ? currentStage === toStage || forecastStageOf(currentStage) === forecastStageOf(toStage)
+          : currentStage === toStage),
+      );
+      const canRevert = Boolean(
+        recordId &&
+        record &&
+        currentMatchesTo &&
+        revertTarget &&
+        revertTarget !== (kind === 'forecast' ? forecastStageOf(currentStage!) : currentStage),
+      );
+      return {
+        auditId: Number(row.id),
+        recordId,
+        recordCode: recordId ? (kind === 'forecast' ? `OPT-${recordId}` : `Cuenta #${recordId}`) : 'Registro',
+        recordName: record?.name ?? (recordId ? (kind === 'forecast' ? `Oportunidad #${recordId}` : `Cuenta #${recordId}`) : desc),
+        recordNit: record?.nit ?? '',
+        fromStage,
+        fromCode: kind === 'forecast' ? (forecastStageOf(fromStage) ?? fromStage) : fromStage,
+        fromLabel: kind === 'forecast' ? forecastLabel(fromStage) : accountLabel(fromStage),
+        toStage,
+        toCode: kind === 'forecast' ? (forecastStageOf(toStage) ?? toStage) : toStage,
+        toLabel: kind === 'forecast' ? forecastLabel(toStage) : accountLabel(toStage),
+        currentStage,
+        reverted,
+        canRevert,
+        revertTarget,
+        userName: String(row.usuario || 'Sistema'),
+        userProfile: row.rol ? staffProfileLabel(String(row.rol), row.perfil_corporativo ? String(row.perfil_corporativo) : null) : 'Sistema',
+        formattedDate: formatTs(row.ts),
+        description: desc,
+      };
+    });
   }
 
   async onApplicationShutdown() {

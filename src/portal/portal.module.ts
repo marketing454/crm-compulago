@@ -141,24 +141,24 @@ declare module 'fastify' {
   }
 }
 
-const toastMessages: Record<string, { text: string; tone: 'ok' | 'info' | 'warn' }> = {
-  creado: { text: 'Registro creado correctamente.', tone: 'ok' },
-  guardado: { text: 'Cambios guardados correctamente.', tone: 'ok' },
-  cuenta_creada: { text: 'Cuenta creada correctamente.', tone: 'ok' },
-  permisos_perfil: { text: 'Permisos del perfil actualizados.', tone: 'ok' },
-  meta_comercial: { text: 'Meta comercial actualizada.', tone: 'ok' },
-  b2b_pendiente: { text: 'Oportunidad enviada a B2B Store para asignación.', tone: 'ok' },
-  b2b_tomada: { text: 'La oportunidad ya está en tu cartera ejecutiva.', tone: 'ok' },
-  b2b_no_disponible: { text: 'La oportunidad ya no está disponible para asignación.', tone: 'warn' },
-  eliminado: { text: 'Registro eliminado.', tone: 'warn' },
-  cuentas_borradas: { text: 'Se borró la selección de cuentas.', tone: 'warn' },
-  aprobado: { text: 'Solicitud aprobada correctamente.', tone: 'ok' },
-  rechazado: { text: 'Solicitud rechazada.', tone: 'warn' },
-  enviado: { text: 'Solicitud enviada para revisión.', tone: 'info' },
-  leido: { text: 'Avisos marcados como leídos.', tone: 'info' },
-  ayuda: { text: 'Tu asesor recibió el aviso en el portal.', tone: 'info' },
-  actualizado: { text: 'Ticket actualizado correctamente.', tone: 'ok' },
-  clave: { text: 'Contraseña actualizada correctamente.', tone: 'ok' },
+const toastMessages: Record<string, { title: string; text: string; variant: 'default' | 'success' | 'error' | 'warning' }> = {
+  creado: { title: 'Registro creado', text: 'El registro se guardó correctamente.', variant: 'success' },
+  guardado: { title: 'Cambios guardados', text: 'Los cambios se guardaron correctamente.', variant: 'success' },
+  cuenta_creada: { title: 'Cuenta creada', text: 'La cuenta corporativa quedó registrada.', variant: 'success' },
+  permisos_perfil: { title: 'Permisos actualizados', text: 'Los permisos del perfil se guardaron correctamente.', variant: 'success' },
+  meta_comercial: { title: 'Meta actualizada', text: 'La meta comercial se guardó correctamente.', variant: 'success' },
+  b2b_pendiente: { title: 'Enviada a B2B Store', text: 'Oportunidad enviada a B2B Store para asignación.', variant: 'success' },
+  b2b_tomada: { title: 'Oportunidad asignada', text: 'La oportunidad ya está en tu cartera ejecutiva.', variant: 'success' },
+  b2b_no_disponible: { title: 'No disponible', text: 'La oportunidad ya no está disponible para asignación.', variant: 'warning' },
+  eliminado: { title: 'Registro eliminado', text: 'El registro se eliminó correctamente.', variant: 'warning' },
+  cuentas_borradas: { title: 'Cuentas eliminadas', text: 'Se borró la selección de cuentas.', variant: 'warning' },
+  aprobado: { title: 'Solicitud aprobada', text: 'La solicitud fue aprobada correctamente.', variant: 'success' },
+  rechazado: { title: 'Solicitud rechazada', text: 'La solicitud fue marcada como rechazada.', variant: 'warning' },
+  enviado: { title: 'Solicitud enviada', text: 'Solicitud enviada para revisión.', variant: 'default' },
+  leido: { title: 'Avisos leídos', text: 'Avisos marcados como leídos.', variant: 'default' },
+  ayuda: { title: 'Aviso enviado', text: 'Tu asesor recibió el aviso en el portal.', variant: 'default' },
+  actualizado: { title: 'Ticket actualizado', text: 'Ticket actualizado correctamente.', variant: 'success' },
+  clave: { title: 'Contraseña actualizada', text: 'Tu nueva contraseña ya está activa.', variant: 'success' },
 };
 
 function csvCell(value: unknown) {
@@ -638,18 +638,30 @@ class PortalController {
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/cuentas/estado?toast=guardado', HttpStatus.SEE_OTHER);
     }
+    const reverted = form?.revertido === '1';
     if (typeof result === 'object') {
       if (isB2BStoreExecutive(user)) {
         return reply.code(HttpStatus.OK).send({
-          status, id: result.opportunityId, pendingAssignment: true,
+          status, previous: from, reverted, id: result.opportunityId, pendingAssignment: true,
           path: canVisitModulePath(user, '/app/oportunidades/b2b-store') ? '/app/oportunidades/b2b-store' : undefined,
         });
       }
       const path = canVisitModulePath(user, '/portal/oportunidades')
         ? '/portal/oportunidades?editar=' + result.opportunityId : '/app/oportunidades/forecast';
-      return reply.code(HttpStatus.OK).send({ status, id: result.opportunityId, path });
+      return reply.code(HttpStatus.OK).send({ status, previous: from, reverted, id: result.opportunityId, path });
     }
-    return reply.code(HttpStatus.OK).send({ status });
+    return reply.code(HttpStatus.OK).send({ status, previous: from, reverted });
+  }
+
+  @Get('/app/cuentas/estado/historial')
+  async accountPipelineHistory(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || !isSuperAdmin(user)) {
+      return reply.code(403).send({ message: 'Solo el perfil SuperAdmin puede consultar el historial de cambios.' });
+    }
+    const items = await this.store.pipelineMoveHistory('accounts');
+    return reply.send({ kind: 'accounts', items });
   }
 
   @Get('/app/oportunidades/b2b-store')
@@ -724,7 +736,24 @@ class PortalController {
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/oportunidades/forecast?toast=guardado', HttpStatus.SEE_OTHER);
     }
-    return reply.code(HttpStatus.OK).send({ status: stage, ...(typeof result === 'object' ? { billing: result.billing } : {}) });
+    const reverted = body?.revertido === '1';
+    return reply.code(HttpStatus.OK).send({
+      status: stage,
+      previous: origin,
+      reverted,
+      ...(typeof result === 'object' ? { billing: result.billing } : {}),
+    });
+  }
+
+  @Get('/app/oportunidades/forecast/historial')
+  async forecastPipelineHistory(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || !isSuperAdmin(user)) {
+      return reply.code(403).send({ message: 'Solo el perfil SuperAdmin puede consultar el historial de cambios.' });
+    }
+    const items = await this.store.pipelineMoveHistory('forecast');
+    return reply.send({ kind: 'forecast', items });
   }
 
   @Get('/dashboard')

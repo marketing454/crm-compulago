@@ -321,3 +321,46 @@ test('el panel de forecast calcula indicadores proyectados, facturados, ERP y cu
   assert.match(emptyPanel, /Diferencia de ventas<\/span><strong>.*?-\$15\.000\.000/);
   assert.doesNotMatch(emptyPanel, /NaN|Infinity|aria-valuetext/);
 });
+
+test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () => {
+  const { authenticatedPage, forecastPipeline, accountPipeline } = require('../dist/portal/portal.views');
+  const { canVisitModulePath } = require('../dist/portal/module-access');
+
+  const superAdmin = { id: 1, rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN', nombre: 'Yohan' };
+  const executive = { id: 3, rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP', nombre: 'Luis' };
+  const leader = { id: 4, rol: 'SOPORTE', perfil_corporativo: 'LIDER_CORPORATIVO', nombre: 'Ana' };
+
+  const toastHtml = authenticatedPage('Tablero', superAdmin, 'tok', '<p>ok</p>', '/dashboard', {
+    title: 'Cambios guardados',
+    text: 'Los cambios se guardaron correctamente.',
+    variant: 'success',
+  });
+  assert.match(toastHtml, /id="toasts" data-position="bottom-right"/);
+  assert.match(toastHtml, /class="toast toast--success"/);
+  assert.match(toastHtml, /<h3 class="toast-title">Cambios guardados<\/h3>/);
+  assert.match(toastHtml, /<p class="toast-message">Los cambios se guardaron correctamente\.<\/p>/);
+
+  const forecastAdmin = forecastPipeline(superAdmin, { filters: {}, executives: [], opportunities: [] }, 'tok');
+  const forecastExec = forecastPipeline(executive, { filters: {}, executives: [], opportunities: [] }, 'tok');
+  const forecastLeader = forecastPipeline(leader, { filters: {}, executives: [], opportunities: [] }, 'tok');
+
+  assert.match(forecastAdmin, /data-pipeline-undo/);
+  assert.match(forecastAdmin, /data-open-pipeline-history/);
+  assert.match(forecastAdmin, /id="pipeline-history-dialog"/);
+  assert.match(forecastAdmin, /data-history-url="\/app\/oportunidades\/forecast\/historial"/);
+
+  assert.match(forecastExec, /data-pipeline-undo/);
+  assert.doesNotMatch(forecastExec, /data-open-pipeline-history|id="pipeline-history-dialog"/);
+  assert.doesNotMatch(forecastLeader, /data-open-pipeline-history|id="pipeline-history-dialog"/);
+
+  const accountsAdmin = accountPipeline([], true, 'tok', superAdmin);
+  const accountsExec = accountPipeline([], false, 'tok', executive);
+  assert.match(accountsAdmin, /data-open-pipeline-history/);
+  assert.match(accountsAdmin, /data-history-url="\/app\/cuentas\/estado\/historial"/);
+  assert.doesNotMatch(accountsExec, /data-open-pipeline-history|id="pipeline-history-dialog"/);
+
+  assert.equal(canVisitModulePath(superAdmin, '/app/oportunidades/forecast/historial'), true);
+  assert.equal(canVisitModulePath(superAdmin, '/app/cuentas/estado/historial'), true);
+  assert.equal(canVisitModulePath(executive, '/app/oportunidades/forecast/historial'), false);
+  assert.equal(canVisitModulePath(leader, '/app/cuentas/estado/historial'), false);
+});

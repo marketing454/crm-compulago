@@ -319,6 +319,7 @@ if (editableBoard) {
   const forecast = editableBoard.hasAttribute('data-forecast-pipeline');
   const workspaceHeader = editableBoard.closest('.workspace').querySelector('header');
   const feedback = document.querySelector('[data-pipeline-feedback]');
+  const undoBtn = editableBoard.closest('.account-pipeline-page')?.querySelector('[data-pipeline-undo]');
   const stages = [...editableBoard.querySelectorAll('[data-account-stage]')];
   const moveDialog = document.querySelector(forecast ? '#opportunity-billing-dialog' : '#account-opening');
   const detailsForm = moveDialog?.querySelector('form');
@@ -328,6 +329,7 @@ if (editableBoard) {
   const detailsFields = forecast ? ['orden_compra', 'fecha_facturacion', 'numero_factura']
     : ['contacto_nombre', 'contacto_telefono', 'contacto_correo', 'contacto_cargo'];
   const requiredCode = forecast ? 'FACTURACION_REQUERIDA' : 'APERTURA_CONTACTO_REQUERIDO';
+  const undoStack = [];
   let drag;
   let pendingMove;
   let savingDetails = false;
@@ -336,6 +338,54 @@ if (editableBoard) {
     feedback.textContent = message;
     feedback.classList.toggle('is-error', error);
   }
+
+  function stageTitle(stageEl) {
+    return stageEl?.querySelector('h2')?.textContent?.trim() || stageEl?.dataset.accountStage || '';
+  }
+
+  function cardSummary(card) {
+    const name = card.querySelector('[data-pipeline-card-name]')?.textContent?.trim() || '';
+    if (!forecast) return name || 'Cuenta';
+    const optId = card.querySelector('[data-card-field="id"]')?.textContent?.trim() ||
+      (card.dataset.recordId ? 'OPT-' + card.dataset.recordId : 'Oportunidad');
+    return name ? `${optId} · ${name}` : optId;
+  }
+
+  function syncUndoButton() {
+    if (!undoBtn) return;
+    if (!undoStack.length) {
+      undoBtn.hidden = true;
+      undoBtn.removeAttribute('title');
+      undoBtn.removeAttribute('aria-label');
+      return;
+    }
+    const last = undoStack[undoStack.length - 1];
+    const tip = `Deshacer: ${last.recordLabel} (${last.toLabel} → ${last.fromLabel})`;
+    undoBtn.hidden = false;
+    undoBtn.title = tip;
+    undoBtn.setAttribute('aria-label', tip);
+  }
+
+  async function revertEntry(entry) {
+    const idx = undoStack.indexOf(entry);
+    if (idx !== -1) undoStack.splice(idx, 1);
+    syncUndoButton();
+    if (!entry.card?.isConnected || entry.card.closest('[data-account-stage]') !== entry.target) {
+      window.CrmToast?.show({
+        title: 'No se puede deshacer',
+        message: `${entry.recordLabel} ya cambió de etapa.`,
+        variant: 'warning',
+        duration: 4500,
+      });
+      return;
+    }
+    await moveCard(entry.card, entry.source, undefined, { revert: true });
+  }
+
+  undoBtn?.addEventListener('click', () => {
+    const last = undoStack[undoStack.length - 1];
+    if (last) void revertEntry(last);
+  });
 
   function needsMoveDetails(source, destination) {
     return forecast ? source === 'PF' && destination === 'F' : source === 'NUEVO' && destination === 'APERTURA';
@@ -391,17 +441,22 @@ if (editableBoard) {
     }
   });
 
-  async function moveCard(card, target, detailsData) {
+  async function moveCard(card, target, detailsData, options = {}) {
     const source = card.closest('[data-account-stage]');
     const form = card.querySelector('[data-account-move]');
     if (!form || source === target || card.getAttribute('aria-busy') === 'true') return;
+    const isRevert = Boolean(options.revert);
     const controls = form.closest('details');
     const restoreFocus = form.contains(document.activeElement);
     const sourceList = card.parentElement;
     const next = card.nextElementSibling;
     const data = new URLSearchParams(new FormData(form));
     const status = target.dataset.accountStage;
-    const requiresCheck = needsMoveDetails(source.dataset.accountStage, status);
+    const sourceStageCode = source.dataset.accountStage || '';
+    const fromLabel = stageTitle(source);
+    const toLabel = stageTitle(target);
+    const recordLabel = cardSummary(card);
+    const requiresCheck = !isRevert && needsMoveDetails(sourceStageCode, status);
     controls.open = false;
     const trigger = controls.querySelector('summary');
     const placeCard = () => {
@@ -414,7 +469,7 @@ if (editableBoard) {
       form.elements.estado.value = '';
       form.elements.estado.dispatchEvent(new Event('px-select:sync'));
     };
-    if (!forecast && status === 'FORECAST') {
+    if (!forecast && !isRevert && status === 'FORECAST') {
       openPipelineOpportunity?.(card, trigger, form.elements.id.value, {
         action: form.action,
         origin: form.elements.origen.value,
@@ -427,6 +482,7 @@ if (editableBoard) {
     }
 
     data.set('estado', status);
+    if (isRevert) data.set('revertido', '1');
     if (detailsData) for (const [key, value] of detailsData) data.set(key, value);
     card.setAttribute('aria-busy', 'true');
     if (!requiresCheck) placeCard();
@@ -461,8 +517,39 @@ if (editableBoard) {
         }
       }
       updateMoveForm();
-      const label = target.querySelector('h2').textContent;
-      announce((forecast ? 'Oportunidad' : 'Cuenta') + ' movida a ' + label + '.');
+      if (isRevert) {
+        announce((forecast ? 'Oportunidad' : 'Cuenta') + ' revertida a ' + toLabel + '.');
+        window.CrmToast?.show({
+          title: 'Movimiento revertido',
+          message: `${recordLabel} volvió a ${toLabel}.`,
+          variant: 'default',
+          highlightTitle: true,
+          duration: 4500,
+        });
+      } else {
+        announce((forecast ? 'Oportunidad' : 'Cuenta') + ' movida a ' + toLabel + '.');
+        let actions;
+        if (sourceStageCode) {
+          const moveEntry = { card, source, target, fromStage: sourceStageCode, toStage: status, fromLabel, toLabel, recordLabel };
+          undoStack.push(moveEntry);
+          if (undoStack.length > 15) undoStack.shift();
+          syncUndoButton();
+          actions = {
+            label: 'Deshacer',
+            variant: 'outline',
+            onClick: () => void revertEntry(moveEntry),
+          };
+        }
+        window.CrmToast?.show({
+          title: forecast ? 'Oportunidad movida' : 'Cuenta movida',
+          message: sourceStageCode
+            ? `${recordLabel} pasó de ${fromLabel} a ${toLabel}.`
+            : `${recordLabel} pasó a ${toLabel}.`,
+          variant: 'success',
+          duration: actions ? 7500 : 4500,
+          actions,
+        });
+      }
       return true;
     } catch {
       if (!requiresCheck) {
@@ -475,6 +562,12 @@ if (editableBoard) {
         detailsError.hidden = false;
       } else {
         announce(failure, true);
+        window.CrmToast?.show({
+          title: isRevert ? 'No se pudo revertir' : 'No se pudo mover',
+          message: failure,
+          variant: 'error',
+          duration: 5500,
+        });
       }
       return false;
     } finally {
@@ -851,6 +944,12 @@ function connectPipelineEditor(board, dialog) {
       const feedback = document.querySelector('[data-pipeline-feedback]');
       feedback.classList.remove('is-error');
       feedback.textContent = 'Cuenta actualizada.';
+      window.CrmToast?.show({
+        title: 'Cuenta actualizada',
+        message: `Los datos de ${account.name} se guardaron correctamente.`,
+        variant: 'success',
+        duration: 4500,
+      });
     } catch (failure) {
       error.textContent = failure.message || 'No se pudo actualizar la cuenta.';
       error.hidden = false;
@@ -948,14 +1047,21 @@ function connectPipelineOpportunity(board, dialog) {
       move?.onCreated();
       feedback.classList.remove('is-error');
       feedback.textContent = message;
-      if (path) {
-        const link = document.createElement('a');
-        link.href = path;
-        link.textContent = result.pendingAssignment ? 'Ver B2B Store'
-          : path === '/app/oportunidades/forecast' ? 'Ver embudo de oportunidades' : 'Ver oportunidad';
-        feedback.append(' ', link);
-      }
       dialog.close();
+      window.CrmToast?.show({
+        title: move ? 'Cuenta movida a Forecast' : 'Oportunidad creada',
+        message,
+        variant: 'success',
+        duration: 6000,
+        actions: path
+          ? {
+              label: result.pendingAssignment ? 'Ver B2B Store'
+                : path === '/app/oportunidades/forecast' ? 'Ver embudo' : 'Ver oportunidad',
+              variant: 'outline',
+              onClick: () => location.assign(path),
+            }
+          : undefined,
+      });
     } catch {
       error.textContent = fallback;
       error.hidden = false;
@@ -1473,39 +1579,419 @@ if (confirmModal) {
   });
 }
 
-const toastRegion = document.querySelector('#toasts');
-function wireToast(el) {
-  let timer = setTimeout(() => dismissToast(el), 4500);
-  el.addEventListener('pointerenter', () => clearTimeout(timer));
-  el.addEventListener('pointerleave', () => {
-    timer = setTimeout(() => dismissToast(el), 2200);
+const pipelineHistoryDialogEl = document.querySelector('#pipeline-history-dialog');
+const openPipelineHistoryBtn = document.querySelector('[data-open-pipeline-history]');
+if (pipelineHistoryDialogEl && openPipelineHistoryBtn) {
+  const historyUrl = pipelineHistoryDialogEl.dataset.historyUrl;
+  const moveUrl = pipelineHistoryDialogEl.dataset.moveUrl;
+  const historyCsrf = pipelineHistoryDialogEl.dataset.historyCsrf;
+  const searchInput = pipelineHistoryDialogEl.querySelector('[data-history-search]');
+  const filterTabs = [...pipelineHistoryDialogEl.querySelectorAll('[data-history-filter]')];
+  const countEl = pipelineHistoryDialogEl.querySelector('[data-history-count]');
+  const stateEl = pipelineHistoryDialogEl.querySelector('[data-history-state]');
+  const listEl = pipelineHistoryDialogEl.querySelector('[data-history-list]');
+  const refreshBtn = pipelineHistoryDialogEl.querySelector('[data-history-refresh]');
+  const closeBtn = pipelineHistoryDialogEl.querySelector('[data-history-close]');
+  const normalizeHistory = (text) => String(text || '').toLocaleLowerCase('es-CO').normalize('NFD').replace(/\p{M}/gu, '');
+  let historyItems = [];
+  let activeFilter = 'all';
+  let loadingHistory = false;
+
+  const historyStageTone = (code) => {
+    const map = {
+      ES: 'slate', POC: 'violet', CO: 'blue', PF: 'amber', F: 'emerald', PERDIDA: 'rose',
+      NUEVO: 'slate', APERTURA: 'emerald', 'REACTIVACIÓN': 'violet', 'RECORDACIÓN': 'amber',
+      SEGUIMIENTO: 'blue', FORECAST: 'emerald',
+    };
+    return map[code] || 'slate';
+  };
+
+  function svgEl(paths, size = 14) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  function applyBoardMove(recordId, targetStage) {
+    if (!editableBoard || !recordId || !targetStage) return;
+    const card = editableBoard.querySelector('[data-record-id="' + CSS.escape(String(recordId)) + '"]');
+    const targetCol = editableBoard.querySelector('[data-account-stage="' + CSS.escape(targetStage) + '"]');
+    if (!card || !targetCol) return;
+    targetCol.querySelector('[data-stage-cards]')?.prepend(card);
+    const moveForm = card.querySelector('[data-account-move]');
+    if (moveForm) {
+      moveForm.elements.origen.value = targetStage;
+      moveForm.elements.estado.value = '';
+      moveForm.elements.estado.dispatchEvent(new Event('px-select:sync'));
+    }
+    refreshPipeline?.();
+  }
+
+  async function revertHistoryItem(item, button) {
+    if (!item.canRevert || !item.recordId || !item.revertTarget || !item.currentStage) return;
+    button.disabled = true;
+    const prevText = button.textContent;
+    button.textContent = 'Revertiendo…';
+    try {
+      const payload = new URLSearchParams({
+        csrf: historyCsrf,
+        id: String(item.recordId),
+        origen: item.currentStage,
+        estado: item.revertTarget,
+        revertido: '1',
+      });
+      const response = await fetch(moveUrl, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: payload,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'No se pudo revertir el movimiento.');
+      applyBoardMove(item.recordId, item.revertTarget);
+      window.CrmToast?.show({
+        title: 'Movimiento revertido',
+        message: `${item.recordCode} · ${item.recordName} volvió a ${item.fromLabel}.`,
+        variant: 'success',
+        duration: 5000,
+      });
+      await loadHistory();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = prevText;
+      window.CrmToast?.show({
+        title: 'No se pudo revertir',
+        message: error.message || 'Ocurrió un error al revertir el cambio.',
+        variant: 'error',
+        duration: 5500,
+      });
+    }
+  }
+
+  function renderHistory() {
+    const query = normalizeHistory(searchInput.value.trim());
+    const filtered = historyItems.filter((item) => {
+      if (activeFilter === 'moves' && item.reverted) return false;
+      if (activeFilter === 'reverts' && !item.reverted) return false;
+      if (!query) return true;
+      const haystack = normalizeHistory([
+        item.recordCode, item.recordName, item.recordNit,
+        item.fromStage, item.fromLabel, item.toStage, item.toLabel,
+        item.userName, item.userProfile, item.formattedDate, item.description,
+      ].join(' '));
+      return haystack.includes(query);
+    });
+
+    countEl.textContent = filtered.length === 1 ? '1 registro' : `${filtered.length} registros`;
+    if (!filtered.length) {
+      listEl.hidden = true;
+      stateEl.hidden = false;
+      stateEl.textContent = historyItems.length
+        ? 'No hay cambios que coincidan con el filtro actual.'
+        : 'Aún no hay movimientos registrados en este tablero.';
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (const item of filtered) {
+      const li = document.createElement('li');
+      li.className = 'pipeline-history-item' + (item.reverted ? ' is-reverted' : '');
+
+      const top = document.createElement('div');
+      top.className = 'pipeline-history-top';
+
+      const identity = document.createElement('div');
+      identity.className = 'pipeline-history-record';
+      const codeBadge = document.createElement('span');
+      codeBadge.className = 'pipeline-history-code';
+      codeBadge.textContent = item.recordCode;
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = item.recordName;
+      identity.append(codeBadge, nameEl);
+      if (item.recordNit) {
+        const nitEl = document.createElement('span');
+        nitEl.className = 'pipeline-history-nit';
+        nitEl.textContent = item.recordNit;
+        identity.append(nitEl);
+      }
+      if (item.reverted) {
+        const revBadge = document.createElement('span');
+        revBadge.className = 'pipeline-history-tag is-revert';
+        revBadge.textContent = 'Revertido';
+        identity.append(revBadge);
+      }
+
+      const dateEl = document.createElement('time');
+      dateEl.className = 'pipeline-history-time';
+      dateEl.textContent = item.formattedDate || 'Sin fecha';
+      top.append(identity, dateEl);
+
+      const flow = document.createElement('div');
+      flow.className = 'pipeline-history-flow';
+      const fromPill = document.createElement('span');
+      fromPill.className = 'pipeline-history-stage tone-' + historyStageTone(item.fromCode);
+      fromPill.textContent = item.fromLabel || item.fromStage || 'Sin etapa';
+      const arrow = svgEl(['M5 12h14', 'm12 5 7 7-7 7'], 14);
+      arrow.classList.add('pipeline-history-arrow');
+      const toPill = document.createElement('span');
+      toPill.className = 'pipeline-history-stage tone-' + historyStageTone(item.toCode);
+      toPill.textContent = item.toLabel || item.toStage || '—';
+      flow.append(fromPill, arrow, toPill);
+
+      const foot = document.createElement('div');
+      foot.className = 'pipeline-history-foot';
+
+      const actor = document.createElement('div');
+      actor.className = 'pipeline-history-actor';
+      const initials = document.createElement('span');
+      initials.className = 'pipeline-history-avatar';
+      initials.textContent = String(item.userName || 'S').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+      const actorCopy = document.createElement('span');
+      actorCopy.className = 'pipeline-history-actor-name';
+      actorCopy.textContent = item.userName;
+      const actorRole = document.createElement('small');
+      actorRole.textContent = item.userProfile;
+      actor.append(initials, actorCopy, actorRole);
+      foot.append(actor);
+
+      if (item.canRevert) {
+        const revertBtn = document.createElement('button');
+        revertBtn.type = 'button';
+        revertBtn.className = 'pipeline-history-revert';
+        revertBtn.append(svgEl(['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11'], 13), document.createTextNode('Revertir'));
+        revertBtn.addEventListener('click', () => void revertHistoryItem(item, revertBtn));
+        foot.append(revertBtn);
+      }
+
+      li.append(top, flow, foot);
+      fragment.append(li);
+    }
+    listEl.replaceChildren(fragment);
+    stateEl.hidden = true;
+    listEl.hidden = false;
+  }
+
+  async function loadHistory() {
+    if (loadingHistory) return;
+    loadingHistory = true;
+    refreshBtn.disabled = true;
+    stateEl.hidden = false;
+    listEl.hidden = true;
+    stateEl.textContent = 'Cargando historial de cambios…';
+    try {
+      const response = await fetch(historyUrl, { headers: { Accept: 'application/json' } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'No se pudo cargar el historial.');
+      historyItems = Array.isArray(data.items) ? data.items : [];
+      renderHistory();
+    } catch (error) {
+      stateEl.hidden = false;
+      listEl.hidden = true;
+      stateEl.textContent = error.message || 'No se pudo cargar el historial.';
+    } finally {
+      loadingHistory = false;
+      refreshBtn.disabled = false;
+    }
+  }
+
+  openPipelineHistoryBtn.addEventListener('click', () => {
+    pipelineHistoryDialogEl.showModal();
+    void loadHistory();
   });
-  el.querySelector('.toast-close')?.addEventListener('click', () => dismissToast(el));
+  refreshBtn.addEventListener('click', () => void loadHistory());
+  closeBtn.addEventListener('click', () => pipelineHistoryDialogEl.close());
+  pipelineHistoryDialogEl.addEventListener('click', (event) => {
+    if (event.target === pipelineHistoryDialogEl) pipelineHistoryDialogEl.close();
+  });
+  searchInput.addEventListener('input', renderHistory);
+  for (const tab of filterTabs) {
+    tab.addEventListener('click', () => {
+      activeFilter = tab.dataset.historyFilter;
+      for (const other of filterTabs) other.setAttribute('aria-selected', String(other === tab));
+      renderHistory();
+    });
+  }
 }
-function dismissToast(el) {
+
+const toastRegion = document.querySelector('#toasts');
+const toastIconPaths = {
+  default: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M12 16v-4', 'M12 8h.01'],
+  success: ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4'],
+  error: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M12 8v4', 'M12 16h.01'],
+  warning: ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z', 'M12 9v4', 'M12 17h.01'],
+  close: ['M18 6 6 18', 'm6 6 12 12'],
+};
+
+function createToastSvg(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  for (const d of toastIconPaths[name] || toastIconPaths.default) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function promoteToastLayer() {
+  if (!toastRegion || typeof toastRegion.showPopover !== 'function') return;
+  if (!toastRegion.hasAttribute('popover')) toastRegion.setAttribute('popover', 'manual');
+  try {
+    if (toastRegion.matches(':popover-open')) {
+      if (document.querySelector('dialog[open]')) {
+        toastRegion.hidePopover();
+        toastRegion.showPopover();
+      }
+    } else {
+      toastRegion.showPopover();
+    }
+  } catch {}
+}
+
+function dismissToast(el, onDismiss) {
   if (!el || el.dataset.closing) return;
   el.dataset.closing = '1';
   el.classList.add('out');
-  setTimeout(() => el.remove(), 220);
+  if (typeof onDismiss === 'function') {
+    try { onDismiss(); } catch {}
+  }
+  setTimeout(() => {
+    el.remove();
+    if (toastRegion && !toastRegion.querySelector('.toast') && typeof toastRegion.hidePopover === 'function') {
+      try { if (toastRegion.matches(':popover-open')) toastRegion.hidePopover(); } catch {}
+    }
+  }, 260);
 }
-window.showToast = (text, tone = 'ok') => {
-  if (!toastRegion) return;
-  const el = document.createElement('div');
-  el.className = 'toast ' + tone;
-  el.setAttribute('role', 'status');
-  const span = document.createElement('span');
-  span.textContent = text;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'toast-close';
-  btn.setAttribute('aria-label', 'Cerrar notificación');
-  btn.textContent = '×';
-  el.append(span, btn);
-  toastRegion.append(el);
-  wireToast(el);
+
+function wireToast(el, duration = 4500, onDismiss) {
+  let timer = duration > 0 ? setTimeout(() => dismissToast(el), duration) : null;
+  if (duration > 0) {
+    el.addEventListener('pointerenter', () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    });
+    el.addEventListener('pointerleave', () => {
+      timer = setTimeout(() => dismissToast(el), Math.min(2600, duration));
+    });
+  }
+  el.querySelector('.toast-close')?.addEventListener('click', () => {
+    if (timer) clearTimeout(timer);
+    dismissToast(el, onDismiss);
+  });
+}
+
+window.CrmToast = {
+  show({
+    title,
+    message,
+    variant = 'default',
+    duration = 4500,
+    position = 'bottom-right',
+    actions,
+    onDismiss,
+    highlightTitle = false,
+  } = {}) {
+    if (!toastRegion || !message) return null;
+    const safeVariant = ['default', 'success', 'error', 'warning'].includes(variant) ? variant : 'default';
+    toastRegion.dataset.position = position || 'bottom-right';
+
+    const existing = [...toastRegion.querySelectorAll('.toast:not(.out)')];
+    if (existing.length >= 5) dismissToast(existing[0]);
+
+    const el = document.createElement('div');
+    el.className = `toast toast--${safeVariant}`;
+    el.dataset.variant = safeVariant;
+    el.setAttribute('role', safeVariant === 'error' ? 'alert' : 'status');
+
+    const main = document.createElement('div');
+    main.className = 'toast-main';
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'toast-icon';
+    iconWrap.setAttribute('aria-hidden', 'true');
+    iconWrap.append(createToastSvg(safeVariant));
+
+    const copy = document.createElement('div');
+    copy.className = 'toast-copy';
+    if (title) {
+      const heading = document.createElement('h3');
+      heading.className = 'toast-title' + (highlightTitle ? ' is-highlighted' : '');
+      heading.textContent = title;
+      copy.append(heading);
+    }
+    const text = document.createElement('p');
+    text.className = 'toast-message';
+    text.textContent = message;
+    copy.append(text);
+    main.append(iconWrap, copy);
+
+    const right = document.createElement('div');
+    right.className = 'toast-actions';
+    if (actions?.label && typeof actions.onClick === 'function') {
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = `toast-action toast-action--${actions.variant || 'outline'}`;
+      actionBtn.textContent = actions.label;
+      actionBtn.addEventListener('click', () => {
+        try { actions.onClick(); } finally { dismissToast(el); }
+      });
+      right.append(actionBtn);
+    }
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Cerrar notificación');
+    closeBtn.append(createToastSvg('close'));
+    right.append(closeBtn);
+
+    el.append(main, right);
+    promoteToastLayer();
+    toastRegion.append(el);
+    wireToast(el, duration, onDismiss);
+    return el;
+  },
+};
+
+window.showToast = (text, tone = 'ok', opts = {}) => {
+  const variantMap = { ok: 'success', success: 'success', warn: 'warning', warning: 'warning', error: 'error', info: 'default', default: 'default' };
+  const titleMap = { success: 'Listo', warning: 'Atención', error: 'Error', default: 'Aviso' };
+  const variant = variantMap[tone] || 'default';
+  return window.CrmToast.show({
+    title: opts.title ?? titleMap[variant],
+    message: text,
+    variant,
+    duration: opts.duration ?? 4500,
+    actions: opts.actions,
+    highlightTitle: opts.highlightTitle,
+    onDismiss: opts.onDismiss,
+  });
 };
 if (toastRegion) {
-  toastRegion.querySelectorAll('.toast').forEach(wireToast);
+  const initialToasts = toastRegion.querySelectorAll('.toast');
+  if (initialToasts.length) {
+    promoteToastLayer();
+    initialToasts.forEach((el) => wireToast(el, 4800));
+  }
   const url = new URL(location.href);
   let dirty = false;
   for (const param of ['toast', 'guardado', 'ayuda']) {

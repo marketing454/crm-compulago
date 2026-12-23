@@ -66,6 +66,9 @@ export function canVisitModulePath(user: ModuleAccess, url: string) {
     return false;
   }
   if (path === '/permisos-perfil') return isSuperAdmin(user);
+  if (path === '/app/oportunidades/forecast/historial' || path === '/app/cuentas/estado/historial') {
+    return isSuperAdmin(user);
+  }
   if (path === '/metas-comerciales') return canManageCommercialGoals(user) && canSeeSection(user, 'metas');
   if (path === '/dashboard') return canSeeSection(user, 'dashboard');
   if (path === '/app/cuentas/estado/oportunidades') {

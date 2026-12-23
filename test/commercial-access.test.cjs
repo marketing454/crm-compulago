@@ -347,3 +347,49 @@ test('listas, fichas, NIT y tablero aplican la autoría a ambos perfiles ejecuti
     assert.doesNotMatch(rendered, /Sin asignar/);
   }
 });
+
+test('revertir movimientos registra auditoría de reversión y pipelineMoveHistory calcula canRevert', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const user = { id: 1, rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN', nombre: 'Yohan' };
+  const auditInserts = [];
+  store.transaction = async (work) => work({
+    execute: async (sql, params) => {
+      if (sql.startsWith('SELECT estado')) return [[{ estado: 'POC', orden_compra: null, fecha_facturacion: null, numero_factura: null }]];
+      if (sql.startsWith('SELECT tipo_cuenta')) return [[{ tipo_cuenta: 'APERTURA' }]];
+      if (sql.includes('INSERT INTO audit_logs')) auditInserts.push(params);
+      return [{}];
+    },
+  });
+
+  assert.equal(await store.moveOpportunity(user, 6, 'POC', 'ES', '127.0.0.1', { revertido: '1' }), 'saved');
+  assert.equal(await store.moveAccountStatus(user, 12, 'APERTURA', 'NUEVO', '127.0.0.1', { revertido: '1' }), 'saved');
+  assert.equal(auditInserts[0][1], 'OPORTUNIDADES_ESTADO_REVERTIDO');
+  assert.match(auditInserts[0][2], /Oportunidad #6 · POC → ES \(revertido\)/);
+  assert.equal(auditInserts[1][1], 'CUENTA_ESTADO_REVERTIDO');
+  assert.match(auditInserts[1][2], /Cuenta #12 · APERTURA → NUEVO \(revertido\)/);
+
+  store.query = async (sql) => {
+    if (sql.includes('FROM audit_logs')) {
+      return [
+        { id: 101, ts: 1766500000, event_type: 'OPORTUNIDADES_ESTADO', description: 'Oportunidad #6 · NUEVA → POC', usuario: 'Luis Montes', rol: 'SOPORTE', perfil_corporativo: 'EJECUTIVO_CORP' },
+        { id: 100, ts: 1766499000, event_type: 'OPORTUNIDADES_ESTADO_REVERTIDO', description: 'Oportunidad #7 · CO → ES (revertido)', usuario: 'Yohan', rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN' },
+      ];
+    }
+    return [
+      { id: 6, razon_social: 'JONAN SAS', nit_cc: '890400719-2', estado: 'POC' },
+      { id: 7, razon_social: 'INTERSHIP', nit_cc: '901377812-0', estado: 'PF' },
+    ];
+  };
+  const history = await store.pipelineMoveHistory('forecast', 50);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].recordCode, 'OPT-6');
+  assert.equal(history[0].recordName, 'JONAN SAS');
+  assert.equal(history[0].reverted, false);
+  assert.equal(history[0].canRevert, true);
+  assert.equal(history[0].revertTarget, 'ES');
+
+  assert.equal(history[1].recordCode, 'OPT-7');
+  assert.equal(history[1].reverted, true);
+  assert.equal(history[1].canRevert, false);
+  assert.equal(history[1].revertTarget, 'CO');
+});
