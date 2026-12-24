@@ -136,14 +136,14 @@ test('el forecast activo suma el valor completo de las cuatro etapas abiertas y 
   const before = render();
   assert.match(before, /4 oportunidades abiertas.*\$10\.000\.001,25 de forecast activo/);
   assert.match(before, /Forecast activo<\/span><strong>.*?\$10\.000\.001,25.*?<small>4 oportunidades abiertas · Proyectado<\/small>/);
-  assert.match(before, /Venta Forecast<\/span><strong>.*?\$5\.000\.000.*?<small>1 oportunidad facturada<\/small>/);
+  assert.match(before, /Venta Forecast<\/span><strong>.*?\$5\.000\.000.*?<small>1 oportunidad facturada · [a-z]{3} \d{4}<\/small>/i);
   assert.match(before, /Total \(4\)<\/th><td colspan="6">\$10\.000\.001,25<\/td>/);
   assert.match(before, /aria-valuenow="10000001.25"/);
 
   opportunities[3].estado = 'F';
   const after = render();
   assert.match(after, /3 oportunidades abiertas.*\$6\.000\.000,75 de forecast activo/);
-  assert.match(after, /Venta Forecast<\/span><strong>.*?\$9\.000\.000,5.*?<small>2 oportunidades facturadas<\/small>/);
+  assert.match(after, /Venta Forecast<\/span><strong>.*?\$9\.000\.000,5.*?<small>2 oportunidades facturadas · [a-z]{3} \d{4}<\/small>/i);
 });
 
 test('las prioridades distinguen vencidos, hoy y siete días sin incluir negocios cerrados', () => {
@@ -380,4 +380,61 @@ test('el CRM incluye el favicon y los logos corporativos blanco y negro', () => 
   assert.match(appHtml, /src="\/public\/logo-crm-blanco\.png"/);
   assert.match(loginHtml, /src="\/public\/logo-crm-blanco\.png"/);
   assert.match(publicHtml, /src="\/public\/logo-crm-negro\.png"/);
+});
+
+test('Facturado (F) se refresca mensualmente en Forecast y Tablero conservando meses anteriores en historial', () => {
+  const { forecastPipeline } = require('../dist/portal/portal.views');
+  const { opportunityCurrentMonth, opportunityMonthLabel, isInvoicedOpportunityInPeriod } = require('../dist/portal/opportunities');
+  const admin = { id: 1, rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN', nombre: 'Yohan' };
+  const currentMonth = opportunityCurrentMonth();
+  const [yr, mo] = currentMonth.split('-').map(Number);
+  const prevMonth = mo === 1 ? `${yr - 1}-12` : `${yr}-${String(mo - 1).padStart(2, '0')}`;
+  const currentDate = `${currentMonth}-10`;
+  const prevDate = `${prevMonth}-15`;
+  const monthLabel = opportunityMonthLabel(currentMonth);
+
+  assert.equal(isInvoicedOpportunityInPeriod({ fecha_facturacion: currentDate }, {}), true);
+  assert.equal(isInvoicedOpportunityInPeriod({ fecha_facturacion: prevDate }, {}), false);
+  assert.equal(isInvoicedOpportunityInPeriod({ fecha_facturacion: prevDate }, { periodo: 'todo' }), true);
+  assert.equal(isInvoicedOpportunityInPeriod({ fecha_facturacion: prevDate }, { desde: `${prevMonth}-01`, hasta: `${prevMonth}-28` }), true);
+
+  const opportunities = [
+    { id: 10, asesor_id: 3, creada_por: 3, estado: 'ES', razon_social: 'Activa', valor_estimado: 5000000 },
+    { id: 11, asesor_id: 3, creada_por: 3, estado: 'F', razon_social: 'Facturada mes actual', valor_estimado: 12000000, fecha_facturacion: currentDate },
+    { id: 12, asesor_id: 3, creada_por: 3, estado: 'F', razon_social: 'Facturada mes anterior', valor_estimado: 8000000, fecha_facturacion: prevDate },
+  ];
+
+  // 1. Forecast pipeline por defecto muestra solo las facturadas del mes en curso
+  const boardDefault = forecastPipeline(admin, { filters: {}, executives: [], opportunities }, 'tok');
+  const stageF = boardDefault.match(/data-account-stage="F"[\s\S]*?<\/section>/)[0];
+  assert.match(stageF, new RegExp(`Facturado · ${monthLabel}`));
+  assert.match(stageF, /Facturada mes actual/);
+  assert.doesNotMatch(stageF, /Facturada mes anterior/);
+  assert.match(stageF, /data-stage-amount>\$12\.000\.000/);
+  assert.match(stageF, /Ver historial facturado/);
+
+  // 2. Si el mes actual empieza en cero, la columna F queda limpia lista para nuevas facturaciones
+  const boardEmptyMonth = forecastPipeline(admin, { filters: {}, executives: [], opportunities: [opportunities[0], opportunities[2]] }, 'tok');
+  const stageFEmpty = boardEmptyMonth.match(/data-account-stage="F"[\s\S]*?<\/section>/)[0];
+  assert.match(stageFEmpty, /data-stage-count>0/);
+  assert.match(stageFEmpty, /Sin facturadas este mes/);
+
+  // 3. Tablero comercial por defecto aplica el corte mensual a Venta Forecast y Estado de oportunidades
+  const dashDefault = commercialDashboard(admin, {
+    filters: {}, accounts: [], executives: [], teamGoal: '100000000', teamErpSales: '15000000', opportunities,
+  });
+  const forecastCard = dashDefault.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
+  const statusCard = dashDefault.match(/<article class="co-card co-status">[\s\S]*?<\/article>/)[0];
+  assert.match(forecastCard, /Venta Forecast<\/span><strong>.*?\$12\.000\.000.*?1 oportunidad facturada/);
+  assert.match(forecastCard, /Diferencia de ventas<\/span><strong>.*?\$3\.000\.000/);
+  assert.match(statusCard, /Facturado \(F\)<\/span><b>1<\/b>/);
+
+  // 4. Al pedir Todo el historial (periodo: 'todo'), incluye también meses anteriores
+  const dashAll = commercialDashboard(admin, {
+    filters: { periodo: 'todo' }, accounts: [], executives: [], teamGoal: '100000000', teamErpSales: '15000000', opportunities,
+  });
+  const forecastAll = dashAll.match(/<article class="co-card co-forecast">[\s\S]*?<\/article>/)[0];
+  const statusAll = dashAll.match(/<article class="co-card co-status">[\s\S]*?<\/article>/)[0];
+  assert.match(forecastAll, /Venta Forecast<\/span><strong>.*?\$20\.000\.000.*?2 oportunidades facturadas/);
+  assert.match(statusAll, /Facturado \(F\)<\/span><b>2<\/b>/);
 });

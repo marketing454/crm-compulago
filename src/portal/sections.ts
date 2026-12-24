@@ -2,7 +2,7 @@ import type { User } from './portal.store';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
 import { canViewCommercialTeam, commercialAccountOwnerSql, commercialOpportunityOwnerSql, delegatedOpportunitySql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin } from './corporate-profiles';
 import { canVisitModulePath } from './module-access';
-import { forecastStageStates, opportunityAge, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
+import { forecastStageStates, opportunityAge, opportunityBillingDay, opportunityCreatedDay, opportunityGroups, type OpportunityStage } from './opportunities';
 
 export interface ModuleSubItem {
   slug: string;
@@ -257,12 +257,13 @@ export function opportunityListScope(user: Pick<User, 'id' | 'rol' | 'perfil_cor
   const where = [executiveOpportunitySql];
   const params: (number | string)[] = [];
   const advisor = canViewCommercialTeam(user) ? filter.agente : user.id;
+  const periodDay = filter.etapa === 'F' ? opportunityBillingDay : opportunityCreatedDay;
   for (const [column, value] of [
     [commercialOpportunityOwnerSql(user) + '=?', advisor],
     ['o.cliente_id=?', filter.cliente],
     ['o.estado=?', filter.estado],
-    [opportunityCreatedDay + '>=?', filter.desde],
-    [opportunityCreatedDay + '<=?', filter.hasta],
+    [periodDay + '>=?', filter.desde],
+    [periodDay + '<=?', filter.hasta],
     ['c.segmento_vertical=?', filter.categoria],
   ] as const) {
     if (!value) continue;

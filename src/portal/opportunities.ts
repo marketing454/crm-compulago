@@ -113,7 +113,45 @@ export function validOpportunityDate(value: string) {
 
 // Both dates are calendar dates in Colombia. UNIX_TIMESTAMP respects the DB session time zone.
 export const opportunityCreatedDay = "DATE(DATE_ADD('1970-01-01 00:00:00', INTERVAL (UNIX_TIMESTAMP(o.creado_en) - 18000) SECOND))";
+export const opportunityBillingDay =
+  "COALESCE(o.fecha_facturacion, DATE(DATE_ADD('1970-01-01 00:00:00', INTERVAL (UNIX_TIMESTAMP(COALESCE(o.actualizado_en, o.creado_en)) - 18000) SECOND)))";
 export const opportunityAge = `DATEDIFF(DATE(UTC_TIMESTAMP() - INTERVAL 5 HOUR), ${opportunityCreatedDay})`;
+
+export function opportunityCurrentMonth(now = new Date()) {
+  return opportunityToday(now).slice(0, 7);
+}
+
+export function opportunityMonthLabel(monthKey: string) {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 15));
+  return new Intl.DateTimeFormat('es-CO', { timeZone: 'UTC', month: 'short', year: 'numeric' })
+    .format(date)
+    .replace(/\./g, '')
+    .replace(/\s+de\s+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isMonthlyInvoicedScope(filters: { desde?: string; hasta?: string; periodo?: string }) {
+  return !filters.desde && !filters.hasta && filters.periodo !== 'todo';
+}
+
+export function isInvoicedOpportunityInPeriod(
+  row: Record<string, unknown>,
+  filters: { desde?: string; hasta?: string; periodo?: string } = {},
+  now = new Date(),
+) {
+  if (filters.periodo === 'todo') return true;
+  const rawDate = String(row.fecha_facturacion || row.fecha_facturacion_efectiva || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return true;
+  if (filters.desde || filters.hasta) {
+    if (filters.desde && rawDate < filters.desde) return false;
+    if (filters.hasta && rawDate > filters.hasta) return false;
+    return true;
+  }
+  return rawDate.slice(0, 7) === opportunityCurrentMonth(now);
+}
 
 const probabilities = {
   ALTA: 'Alta',

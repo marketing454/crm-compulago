@@ -254,6 +254,7 @@ class PortalController {
     const dateRe = /^\d{4}-\d\d-\d\d$/;
     const desde = dateRe.test(query.desde ?? '') ? query.desde : undefined;
     const hasta = dateRe.test(query.hasta ?? '') ? query.hasta : undefined;
+    const periodo = !desde && !hasta && query.periodo === 'todo' ? 'todo' : undefined;
     const categoria = verticalSegments.includes(query.categoria ?? '') ? query.categoria : undefined;
     let ejecutivo = canViewCommercialTeam(user) ? positiveInt(query.ejecutivo) || undefined : undefined;
     if (corporateAdvisorsOnly && ejecutivo) {
@@ -263,7 +264,7 @@ class PortalController {
       );
       if (!advisor) ejecutivo = undefined;
     }
-    return this.store.commercialSummary(user, { desde, hasta, categoria, ejecutivo });
+    return this.store.commercialSummary(user, { desde, hasta, categoria, ejecutivo, periodo });
   }
 
   @Get('/favicon.ico')

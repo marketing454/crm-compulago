@@ -18,8 +18,8 @@ import {
   verticalSegments,
 } from './sections';
 import {
-  canonicalOpportunitySolution, isActiveForecastOpportunity, isInvoicedForecastOpportunity, isWonOpportunity,
-  forecastStageStates, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
+  canonicalOpportunitySolution, isActiveForecastOpportunity, isInvoicedForecastOpportunity, isInvoicedOpportunityInPeriod, isMonthlyInvoicedScope, isWonOpportunity,
+  forecastStageStates, opportunityCurrentMonth, opportunityMonthLabel, opportunityProbability, opportunityStateLabel, opportunityWorkflow, savedOpportunitySolutions, type OpportunityStage,
 } from './opportunities';
 
 export function escapeHtml(value: unknown) {
@@ -537,14 +537,25 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
   const definitions = Object.entries(opportunityWorkflow) as [keyof typeof opportunityWorkflow, string][];
   const colors = ['#62768d', '#8d56aa', '#326dc1', '#a86a0d', '#008269', '#ac3f51'];
   const tints = ['#e2e9f0', '#eee3f6', '#deeafa', '#f9eacf', '#d4efe6', '#fae1e6'];
-  const groups = definitions.map(([code]) => opportunities.filter((row) => forecastStageStates[code].includes(row.estado)));
+  const monthlyInvoiced = isMonthlyInvoicedScope(filters);
+  const currentMonthLabel = opportunityMonthLabel(opportunityCurrentMonth());
+  const groups = definitions.map(([code]) =>
+    opportunities.filter((row) =>
+      forecastStageStates[code].includes(row.estado) &&
+      (code !== 'F' || isInvoicedOpportunityInPeriod(row, filters)),
+    ),
+  );
   const included = groups.reduce((sum, group) => sum + group.length, 0);
 
   const displayDate = (date: unknown) => typeof date === 'string' ? date.split('-').reverse().join('/') : '';
   const columns = definitions.map(([code, label], index) => {
     const rows = groups[index];
     const title = code === 'PERDIDA' ? label : code;
-    const subtitle = code === 'PERDIDA' ? 'Cerrada sin venta' : label;
+    const subtitle = code === 'PERDIDA'
+      ? 'Cerrada sin venta'
+      : code === 'F' && monthlyInvoiced
+        ? `${label} · ${currentMonthLabel}`
+        : label;
     const stageParams = new URLSearchParams(listParams);
     stageParams.set('etapa', code);
     const cards = rows.map((row) => {
@@ -597,8 +608,8 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       </li>`;
     }).join('');
     return pipelineColumn({ index, key: code, title, subtitle, filter: code, list: canList ? listPath + '?' + stageParams.toString() : '',
-      listText: 'Ver etapa en Oportunidades', accent: colors[index], tint: tints[index],
-      count: rows.length, cards, empty: 'Sin oportunidades',
+      listText: code === 'F' ? 'Ver historial facturado' : 'Ver etapa en Oportunidades', accent: colors[index], tint: tints[index],
+      count: rows.length, cards, empty: code === 'F' && monthlyInvoiced ? 'Sin facturadas este mes' : 'Sin oportunidades',
       value: { label: 'Valor total', total: rows.reduce((sum, row) => sum + Number(row.valor_estimado || 0), 0) } });
   }).join('');
   const choice = (value: string | number, selected: unknown, label: unknown) =>
@@ -744,9 +755,11 @@ export function commercialDashboard(
   const percentage = (numerator: number, denominator: number) => percent(numerator, denominator) + ' %';
   const ratio = (value: number) => value.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '×';
   const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`;
+  const monthlyInvoiced = isMonthlyInvoicedScope(filters);
+  const currentMonthLabel = opportunityMonthLabel(opportunityCurrentMonth());
   const active = opportunities.filter((row) => isActiveForecastOpportunity(row.estado));
-  const invoiced = opportunities.filter((row) => isInvoicedForecastOpportunity(row.estado));
-  const won = opportunities.filter((row) => isWonOpportunity(row.estado));
+  const invoiced = opportunities.filter((row) => isInvoicedForecastOpportunity(row.estado) && isInvoicedOpportunityInPeriod(row, filters));
+  const won = opportunities.filter((row) => isWonOpportunity(row.estado) && isInvoicedOpportunityInPeriod(row, filters));
   const lost = opportunities.filter((row) => row.estado === 'PERDIDA');
   const forecastValue = sum(active);
   const invoicedForecastValue = sum(invoiced);
@@ -754,6 +767,7 @@ export function commercialDashboard(
   const filterParams = new URLSearchParams();
   if (filters.desde) filterParams.set('desde', filters.desde);
   if (filters.hasta) filterParams.set('hasta', filters.hasta);
+  if (filters.periodo === 'todo') filterParams.set('periodo', 'todo');
   if (filters.categoria) filterParams.set('categoria', filters.categoria);
   if (filters.ejecutivo) filterParams.set('ejecutivo', String(filters.ejecutivo));
   const queryLink = (path: string, params: URLSearchParams) =>
@@ -761,6 +775,7 @@ export function commercialDashboard(
   const reportLink = (key?: 'grupo' | 'etapa', value?: string) => {
     const params = new URLSearchParams(filterParams);
     params.delete('ejecutivo');
+    params.delete('periodo');
     if (teamAccess && filters.ejecutivo) params.set('agente', String(filters.ejecutivo));
     if (key && value) params.set(key, value);
     return queryLink('/portal/oportunidades', params);
@@ -786,11 +801,14 @@ export function commercialDashboard(
     const params = new URLSearchParams(filterParams);
     params.delete('desde');
     params.delete('hasta');
+    params.delete('periodo');
     if (start) {
       params.set('desde', start);
       params.set('hasta', today);
+    } else {
+      params.set('periodo', 'todo');
     }
-    const selected = start ? filters.desde === start && filters.hasta === today : !filters.desde && !filters.hasta;
+    const selected = start ? filters.desde === start && filters.hasta === today : filters.periodo === 'todo';
     return `<a href="${queryLink(href, params)}"${selected ? ' aria-current="true"' : ''}>${label}</a>`;
   }).join('');
   const choices = (value: unknown, selected: unknown, label: unknown) =>
@@ -871,7 +889,10 @@ export function commercialDashboard(
   const gaugeValue = realCompliance === null ? 0 : Math.min(100, Math.max(0, realCompliance));
   const salesDifference = erpSalesValue - invoicedForecastValue;
   const stageRows = (Object.keys(opportunityWorkflow) as OpportunityStage[]).map((stage) => {
-    const entries = opportunities.filter((row) => forecastStageStates[stage].includes(String(row.estado)));
+    const entries = opportunities.filter((row) =>
+      forecastStageStates[stage].includes(String(row.estado)) &&
+      (stage !== 'F' || isInvoicedOpportunityInPeriod(row, filters)),
+    );
     const name = opportunityWorkflow[stage];
     const label = stage === 'PERDIDA' ? name : `${name} (${stage})`;
     return { stage, label, count: entries.length, value: sum(entries) };
@@ -884,7 +905,7 @@ export function commercialDashboard(
         ? `<a class="co-goals-link" href="/metas-comerciales">${icon('Goal')}Configurar metas</a>` : ''}</header>
       <div class="co-forecast-main">
         <div class="co-forecast-amount co-projected"><span>Forecast activo</span><strong>${fitValue(money(forecastValue))}</strong><small>${countLabel(active.length, 'oportunidad abierta', 'oportunidades abiertas')} · Proyectado</small></div>
-        <div class="co-forecast-amount co-actual"><span>Venta Forecast</span><strong>${fitValue(money(invoicedForecastValue))}</strong><small>${countLabel(invoiced.length, 'oportunidad facturada', 'oportunidades facturadas')}</small></div>
+        <div class="co-forecast-amount co-actual"><span>Venta Forecast</span><strong>${fitValue(money(invoicedForecastValue))}</strong><small>${countLabel(invoiced.length, 'oportunidad facturada', 'oportunidades facturadas')}${monthlyInvoiced ? ` · ${e(currentMonthLabel)}` : ''}</small></div>
         <div class="co-forecast-amount co-actual${salesDifference < 0 ? ' co-negative-diff' : ''}"><span>Diferencia de ventas</span><strong>${fitValue(signedMoney(salesDifference))}</strong><small>Venta Total ERP − Venta Forecast</small></div>
         <div class="co-gauge"${realCompliance !== null ? ` role="meter" aria-label="Cumplimiento real" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(gaugeValue)}" aria-valuetext="${formatPct(realCompliance)} de cumplimiento real"` : ''}>
           <svg viewBox="0 0 180 103" aria-hidden="true"><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-track"/><path d="M9 91a81 81 0 0 1 162 0" class="co-gauge-fill" pathLength="100" stroke-dasharray="${gaugeValue} 100"/></svg>

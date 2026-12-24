@@ -10,7 +10,7 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
-import { OpportunityStage, forecastStageStates, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityWorkflow, parseOpportunityAmount, validOpportunityDate } from './opportunities';
+import { OpportunityStage, forecastStageStates, isOpportunityWorkflowStage, opportunityAge, opportunityBillingDay, opportunityCreatedDay, opportunityWorkflow, parseOpportunityAmount, validOpportunityDate } from './opportunities';
 import { crmEnv } from '../runtime-config';
 import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerId, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, staffProfileLabel, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
@@ -805,7 +805,7 @@ export class PortalStore implements OnApplicationShutdown {
 
   async commercialSummary(
     user: User,
-    filters: { desde?: string; hasta?: string; categoria?: string; ejecutivo?: number } = {},
+    filters: { desde?: string; hasta?: string; categoria?: string; ejecutivo?: number; periodo?: string } = {},
   ) {
     const restricted = !canViewCommercialTeam(user);
     const execId = restricted ? user.id : filters.ejecutivo;
@@ -814,16 +814,17 @@ export class PortalStore implements OnApplicationShutdown {
 
     const opWhere = [executiveOpportunitySql];
     const opArgs: (number | string)[] = [];
+    const effectivePeriodDay = `CASE WHEN o.estado IN ('F','GANADA') THEN ${opportunityBillingDay} ELSE ${opportunityCreatedDay} END`;
     if (execId) {
       opWhere.push(commercialOpportunityOwnerSql(user) + '=?');
       opArgs.push(execId);
     }
     if (filters.desde) {
-      opWhere.push(opportunityCreatedDay + ' >= ?');
+      opWhere.push(effectivePeriodDay + ' >= ?');
       opArgs.push(filters.desde);
     }
     if (filters.hasta) {
-      opWhere.push(opportunityCreatedDay + ' <= ?');
+      opWhere.push(effectivePeriodDay + ' <= ?');
       opArgs.push(filters.hasta);
     }
     if (filters.categoria) {
@@ -848,7 +849,7 @@ export class PortalStore implements OnApplicationShutdown {
         `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,o.asignada_por_equipo,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
           o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.orden_ensamble,o.numero_factura,
-          DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
+          DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(${opportunityBillingDay},'%Y-%m-%d') fecha_facturacion_efectiva,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
           DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
           ${opportunityAge} dias,
           COALESCE(c.segmento_vertical,'') categoria,
