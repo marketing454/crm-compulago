@@ -55,7 +55,7 @@ export function activityModal(
 
   const accountField = showAccounts
     ? `<div class="cal-field cal-account-picker" data-cal-account-picker>
-        <label>Cuenta asociada <small>Opcional</small>
+        <label><span>Cuenta asociada <small>Opcional</small></span>
           <select name="cuenta_id" data-cal-account-select>
             <option value="">Sin cuenta asociada</option>
             ${accounts.map((a) => `<option value="${Number(a.id)}"${prefill.cuenta === Number(a.id) ? ' selected' : ''}>${e(a.nombre)}${a.tax_id ? ' · ' + e(a.tax_id) : ''}</option>`).join('')}
@@ -66,7 +66,7 @@ export function activityModal(
 
   const oppField = showOpportunities
     ? `<div class="cal-field">
-        <label>Oportunidad <small>Opcional</small>
+        <label><span>Oportunidad <small>Opcional</small></span>
           <select name="oportunidad_id" data-cal-opp-select>
             <option value="">Sin oportunidad asociada</option>
             ${opportunities.map((o) => `<option value="${Number(o.id)}" data-account="${Number(o.cliente_id || 0)}"${prefill.oportunidad === Number(o.id) ? ' selected' : ''}>OPT-${Number(o.id)} · ${e(o.razon_social || 'Sin cuenta')}${o.estado ? ' (' + e(o.estado) + ')' : ''}</option>`).join('')}
@@ -77,7 +77,7 @@ export function activityModal(
 
   const ownerField = team
     ? `<div class="cal-field">
-        <label>Responsable
+        <label><span>Responsable</span>
           <select name="responsable_id">
             ${advisors.map((a) => `<option value="${Number(a.id)}"${Number(a.id) === user.id ? ' selected' : ''}>${e(a.nombre)}</option>`).join('')}
           </select>
@@ -122,12 +122,12 @@ export function activityModal(
         </div>
 
         <div class="cal-grid-2">
-          <label>Prioridad
+          <label><span>Prioridad</span>
             <select name="prioridad">
               ${Object.entries(activityPriorities).map(([key, meta]) => `<option value="${key}"${key === 'MEDIA' ? ' selected' : ''}>${meta.label}</option>`).join('')}
             </select>
           </label>
-          <label>Estado
+          <label><span>Estado</span>
             <select name="estado">
               ${Object.entries(activityStatuses).map(([key, meta]) => `<option value="${key}"${key === 'PENDIENTE' ? ' selected' : ''}>${meta.label}</option>`).join('')}
             </select>
@@ -135,14 +135,14 @@ export function activityModal(
         </div>
 
         ${accountField || oppField ? `<div class="cal-grid-2">${accountField}${oppField}</div>` : ''}
-        ${ownerField ? `<div class="cal-grid-2">${ownerField}<label>Ubicación o enlace <small>Meet, Teams o dirección</small><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label></div>`
-          : `<label class="cal-full">Ubicación o enlace <small>Meet, Teams o dirección</small><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label>`}
+        ${ownerField ? `<div class="cal-grid-2">${ownerField}<label><span>Ubicación o enlace <small>Meet, Teams o dirección</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label></div>`
+          : `<label class="cal-full"><span>Ubicación o enlace <small>Meet, Teams o dirección</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label>`}
 
-        <label class="cal-full">Notas <small>Opcional</small>
+        <label class="cal-full"><span>Notas <small>Opcional</small></span>
           <textarea name="notas" rows="3" maxlength="4000" placeholder="Agenda, asistentes o contexto comercial…"></textarea>
         </label>
 
-        <label class="cal-full" data-activity-result-wrap hidden>Resultado / acuerdos <small>Opcional</small>
+        <label class="cal-full" data-activity-result-wrap hidden><span>Resultado / acuerdos <small>Opcional</small></span>
           <textarea name="resultado" rows="2" maxlength="4000" placeholder="¿Qué se acordó o cuál es el siguiente paso?"></textarea>
         </label>
       </div>

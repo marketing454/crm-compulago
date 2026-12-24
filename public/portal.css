@@ -2755,12 +2755,12 @@ button.pipeline-action {
   color: #8b3029;
 }
 .pipeline-transition-dialog {
-  width: min(580px, calc(100vw - 28px));
+  width: min(580px, calc(100vw - 40px));
   max-width: none;
-  max-height: calc(100dvh - 36px);
+  max-height: calc(100dvh - 56px);
   padding: 0;
   border: 1px solid #dce7e2;
-  border-radius: 16px;
+  border-radius: 18px;
   background: white;
   color: var(--dark);
   box-shadow: 0 26px 68px #0b292957;
@@ -2772,7 +2772,7 @@ button.pipeline-action {
 .pipeline-transition-dialog form {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 38px);
+  max-height: calc(100dvh - 58px);
 }
 .account-opening-head,
 .account-opening-actions {
@@ -2780,7 +2780,7 @@ button.pipeline-action {
   flex: none;
   align-items: center;
   gap: 10px;
-  padding: 15px 22px;
+  padding: 18px 26px;
 }
 .account-opening-head {
   justify-content: space-between;
@@ -2795,12 +2795,12 @@ button.pipeline-action {
 }
 .account-opening-body {
   display: grid;
-  gap: 12px;
+  gap: 15px;
   min-height: 0;
-  padding: 17px 22px 20px;
+  padding: 22px 26px 24px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #86afa3 transparent;
+  scrollbar-color: #a9c7bc transparent;
 }
 .account-opening-preview {
   display: grid;
@@ -5380,17 +5380,17 @@ tr.row-item {
   clip-path: inset(50%);
 }
 .quick-account-dialog {
-  width: min(760px, calc(100vw - 24px));
+  width: min(760px, calc(100vw - 40px));
   max-width: none;
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 56px);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 17px;
-  box-shadow: 0 22px 52px #10342a38;
+  border-radius: 18px;
+  box-shadow: 0 26px 64px #10342a40;
 }
 .quick-opportunity-dialog {
-  width: min(900px, calc(100vw - 24px));
+  width: min(920px, calc(100vw - 40px));
 }
 .quick-opportunity-account {
   display: block;
@@ -5404,11 +5404,12 @@ tr.row-item {
 }
 .quick-account-dialog::backdrop {
   background: #132a35a6;
+  backdrop-filter: blur(2px);
 }
 .quick-account-dialog > .account-create {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 26px);
+  max-height: calc(100dvh - 58px);
   margin: 0;
   border: 0;
   box-shadow: none;
@@ -5417,26 +5418,37 @@ tr.row-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 15px var(--account-gutter);
+  gap: 14px;
+  padding: 20px 28px 18px;
+  border-bottom: 1px solid #e6efeb;
+  background: #ffffff;
 }
 .quick-account-header,
 .quick-account-dialog .account-create-actions {
   flex: none;
 }
+.quick-account-dialog .account-create-actions {
+  padding: 16px 28px 20px;
+  border-top: 1px solid #e6efeb;
+  background: #fbfefd;
+  gap: 10px;
+}
 .quick-account-header h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 21px;
+  letter-spacing: -0.025em;
 }
 .quick-account-status {
   margin: 0;
-  padding: 12px var(--account-gutter) 18px;
+  padding: 14px 28px 20px;
   color: var(--muted);
 }
 .quick-account-body {
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b4cec5 transparent;
 }
 .quick-account-body .account-create-error {
   margin-block: 0 12px;
@@ -6921,12 +6933,16 @@ tr.row-item {
 .cal-empty { text-align: center; padding: 24px; color: #5a7570; }
 
 /* Activity modal */
-.cal-modal { width: min(680px, calc(100vw - 24px)); }
-.cal-modal-body { display: grid; gap: 13px; }
+.cal-modal { width: min(720px, calc(100vw - 40px)); }
+.cal-modal-body {
+  display: grid;
+  gap: 18px;
+  padding: 24px 28px 28px;
+}
 .cal-type-selector {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 7px;
+  gap: 10px;
 }
 .cal-type-option { cursor: pointer; margin: 0; }
 .cal-type-option input { position: absolute; opacity: 0; pointer-events: none; }
@@ -6934,16 +6950,16 @@ tr.row-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 9px 6px;
-  border-radius: 10px;
+  gap: 5px;
+  padding: 11px 8px;
+  border-radius: 11px;
   border: 1.5px solid #d7e5df;
   background: #fbfefd;
   color: #46635e;
-  font-size: 12px;
+  font-size: 12.5px;
   transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
-.cal-type-option > span .icon { width: 16px; height: 16px; }
+.cal-type-option > span .icon { width: 17px; height: 17px; }
 .cal-type-option input:checked + span {
   border-color: #0b7a5c;
   background: #eaf7f2;
@@ -6953,13 +6969,12 @@ tr.row-item {
   outline: 2px solid #0b7a5c;
   outline-offset: 2px;
 }
-.cal-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.cal-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
-.cal-grid-3 label > span,
-.cal-grid-2 label > span { display: inline-flex; align-items: baseline; gap: 6px; }
-.cal-grid-3 label small,
-.cal-grid-2 label small { font-weight: 500; color: #6c8580; font-size: 11.5px; }
-.cal-full { display: grid; gap: 5px; }
+.cal-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
+.cal-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: end; }
+.cal-modal-body label:not(.cal-type-option) { display: grid; gap: 7px; margin: 0; }
+.cal-modal-body label:not(.cal-type-option) > span { display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.cal-modal-body label:not(.cal-type-option) small { font-weight: 500; color: #6c8580; font-size: 11.5px; }
+.cal-full { display: grid; gap: 7px; }
 
 @media (max-width: 1120px) {
   .cal-workspace { grid-template-columns: 1fr; }
