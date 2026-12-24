@@ -266,6 +266,11 @@ class PortalController {
     return this.store.commercialSummary(user, { desde, hasta, categoria, ejecutivo });
   }
 
+  @Get('/favicon.ico')
+  favicon(@Res() reply: FastifyReply) {
+    return reply.redirect('/public/favicon-crm.png', HttpStatus.FOUND);
+  }
+
   @Get(['/', '/login', '/views/login.php'])
   loginForm(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
     if (request.session.userId) return reply.redirect('/inicio', HttpStatus.FOUND);

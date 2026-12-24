@@ -366,3 +366,18 @@ test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () 
   assert.equal(canVisitModulePath(executive, '/app/oportunidades/forecast/historial'), false);
   assert.equal(canVisitModulePath(leader, '/app/cuentas/estado/historial'), false);
 });
+
+test('el CRM incluye el favicon y los logos corporativos blanco y negro', () => {
+  const { authenticatedPage, loginPage } = require('../dist/portal/portal.views');
+  const { publicOpportunityPage } = require('../dist/portal/forms');
+  const user = { id: 1, rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN', nombre: 'Yohan' };
+  const appHtml = authenticatedPage('Tablero', user, 'tok', '<p>ok</p>', '/dashboard');
+  const loginHtml = loginPage('tok');
+  const publicHtml = publicOpportunityPage('tok');
+  for (const html of [appHtml, loginHtml, publicHtml]) {
+    assert.match(html, /rel="icon" type="image\/png" href="\/public\/favicon-crm\.png"/);
+  }
+  assert.match(appHtml, /src="\/public\/logo-crm-blanco\.png"/);
+  assert.match(loginHtml, /src="\/public\/logo-crm-blanco\.png"/);
+  assert.match(publicHtml, /src="\/public\/logo-crm-negro\.png"/);
+});

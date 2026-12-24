@@ -94,8 +94,9 @@ a:hover {
   flex: none;
 }
 .logo {
+  display: block;
   width: 158px;
-  filter: brightness(0) invert(1);
+  height: auto;
 }
 aside {
   background: var(--dark);

@@ -55,9 +55,9 @@ export function labeledCheckbox(label: string, attributes: string, checked = fal
 }
 
 export function page(title: string, content: string, commercial = false) {
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)} · CRM Compulago Corporativo</title><link rel="stylesheet" href="/public/portal.css">${commercial ? '<link rel="stylesheet" href="/public/dashboard.css">' : ''}<link rel="stylesheet" href="/public/portal-select.css"><link rel="stylesheet" href="/public/portal-date.css"><script defer src="/public/portal.js"></script><script defer src="/public/portal-select.js"></script><script defer src="/public/portal-date.js"></script></head><body>${content}</body></html>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)} · CRM Compulago Corporativo</title><link rel="icon" type="image/png" href="/public/favicon-crm.png"><link rel="apple-touch-icon" href="/public/favicon-crm.png"><link rel="stylesheet" href="/public/portal.css">${commercial ? '<link rel="stylesheet" href="/public/dashboard.css">' : ''}<link rel="stylesheet" href="/public/portal-select.css"><link rel="stylesheet" href="/public/portal-date.css"><script defer src="/public/portal.js"></script><script defer src="/public/portal-select.js"></script><script defer src="/public/portal-date.js"></script></head><body>${content}</body></html>`;
 }
-const logo = '<img class="logo" src="/public/logo.png" alt="Compulago">';
+const logo = '<img class="logo" src="/public/logo-crm-blanco.png" alt="Compulago CRM">';
 const csrf = (token: string) => `<input type="hidden" name="csrf" value="${e(token)}">`;
 export function signinPage(title: string, form: string) {
   return page(
