@@ -88,6 +88,9 @@ export function canVisitModulePath(user: ModuleAccess, url: string) {
   if (path === '/portal/oportunidades' || path === '/portal/oportunidades/exportar') return canSeeSection(user, 'oportunidades.listado');
   if (path === '/app/calendario') return canSeeSection(user, 'calendario.agenda');
   if (path === '/app/calendario/actividades') return canSeeSection(user, 'calendario.actividades');
+  if (path.startsWith('/app/calendario/')) {
+    return canSeeSection(user, 'calendario.agenda') || canSeeSection(user, 'calendario.actividades');
+  }
   if (path === '/app/informes') return canSeeSection(user, 'informes.oportunidades');
   if (path === '/app/informes/cuentas') return canSeeSection(user, 'informes.cuentas');
   if (path === '/plp' || path.startsWith('/app/plp') || path === '/beneficios') return canSeeSection(user, 'plp');

@@ -2357,3 +2357,514 @@ document.addEventListener('change', (event) => {
   }
   setTimeout(() => burst.remove(), 500);
 });
+
+const calendarPage = document.querySelector('[data-calendar-page]');
+if (calendarPage) {
+  const payloadEl = document.querySelector('#calendar-day-data');
+  const payload = payloadEl ? JSON.parse(payloadEl.textContent || '{}') : {};
+  const activityList = Array.isArray(payload.activities) ? payload.activities : [];
+  const milestoneList = Array.isArray(payload.milestones) ? payload.milestones : [];
+  const activityById = new Map(activityList.map((a) => [Number(a.id), a]));
+  const modal = document.querySelector('#activity-modal');
+  const modalForm = modal?.querySelector('form');
+  const modalTitle = modal?.querySelector('[data-activity-modal-title]');
+  const modalError = modal?.querySelector('[data-activity-error]');
+  const modalSubmit = modal?.querySelector('[data-activity-submit]');
+  const resultWrap = modal?.querySelector('[data-activity-result-wrap]');
+  const accountSelect = modalForm?.querySelector('[data-cal-account-select]');
+  const oppSelect = modalForm?.querySelector('[data-cal-opp-select]');
+  const allOppOptions = oppSelect ? [...oppSelect.options].map((opt) => ({
+    value: opt.value,
+    label: opt.textContent,
+    account: opt.dataset.account || '0',
+  })) : [];
+  let selectedDate = payload.selectedDate || payload.today || '';
+  const visibleLayers = { activities: true, milestones: true };
+  let savingActivity = false;
+
+  const calSvg = (paths, size = 14) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.append(p);
+    }
+    return svg;
+  };
+
+  function syncOpportunityChoices(preserveValue) {
+    if (!oppSelect || !accountSelect) return;
+    const acctId = accountSelect.value;
+    const current = preserveValue ?? oppSelect.value;
+    const kept = allOppOptions.filter((opt) => !opt.value || !acctId || opt.account === acctId || opt.value === current);
+    oppSelect.replaceChildren(...kept.map((opt) => {
+      const option = new Option(opt.label, opt.value);
+      if (opt.account) option.dataset.account = opt.account;
+      return option;
+    }));
+    oppSelect.value = kept.some((opt) => opt.value === current) ? current : '';
+    oppSelect.dispatchEvent(new Event('px-select:sync'));
+  }
+
+  accountSelect?.addEventListener('change', () => syncOpportunityChoices());
+  oppSelect?.addEventListener('change', () => {
+    const chosen = oppSelect.selectedOptions[0];
+    const acct = chosen?.dataset?.account;
+    if (acct && acct !== '0' && accountSelect && !accountSelect.value) {
+      accountSelect.value = acct;
+      accountSelect.dispatchEvent(new Event('px-select:sync'));
+    }
+  });
+
+  function openActivityModal(opts = {}) {
+    if (!modal || !modalForm) return;
+    const editing = opts.activity || null;
+    modalForm.reset();
+    modalError.hidden = true;
+    modalForm.elements.id.value = editing ? String(editing.id) : '0';
+    modalTitle.textContent = editing ? 'Editar actividad' : 'Nueva actividad';
+    modalSubmit.textContent = editing ? 'Guardar cambios' : 'Guardar actividad';
+
+    const tipo = editing?.tipo || opts.tipo || 'REUNION';
+    const radio = modalForm.querySelector(`input[name="tipo"][value="${CSS.escape(tipo)}"]`);
+    if (radio) radio.checked = true;
+
+    modalForm.elements.titulo.value = editing?.titulo || opts.titulo || '';
+    modalForm.elements.fecha.value = editing?.fecha || opts.fecha || selectedDate || payload.today || '';
+    modalForm.elements.hora_inicio.value = editing?.hora_inicio || '';
+    modalForm.elements.hora_fin.value = editing?.hora_fin || '';
+    modalForm.elements.prioridad.value = editing?.prioridad || 'MEDIA';
+    modalForm.elements.estado.value = editing?.estado || 'PENDIENTE';
+    if (modalForm.elements.ubicacion) modalForm.elements.ubicacion.value = editing?.ubicacion || '';
+    if (modalForm.elements.notas) modalForm.elements.notas.value = editing?.notas || '';
+    if (modalForm.elements.resultado) modalForm.elements.resultado.value = editing?.resultado || '';
+    if (modalForm.elements.responsable_id && editing?.responsable_id) {
+      modalForm.elements.responsable_id.value = String(editing.responsable_id);
+    }
+    if (accountSelect) {
+      accountSelect.value = editing?.cuenta_id ? String(editing.cuenta_id) : (opts.cuenta ? String(opts.cuenta) : '');
+    }
+    syncOpportunityChoices(editing?.oportunidad_id ? String(editing.oportunidad_id) : (opts.oportunidad ? String(opts.oportunidad) : ''));
+
+    if (resultWrap) {
+      resultWrap.hidden = !editing && modalForm.elements.estado.value !== 'COMPLETADA';
+    }
+    for (const sel of modalForm.querySelectorAll('select')) sel.dispatchEvent(new Event('px-select:sync'));
+    modalForm.elements.fecha.dispatchEvent(new Event('change'));
+    modal.showModal();
+    modalForm.querySelector('.cal-modal-body').scrollTop = 0;
+    modalForm.elements.titulo.focus({ preventScroll: true });
+  }
+
+  modalForm?.elements?.estado?.addEventListener('change', () => {
+    if (resultWrap && modalForm.elements.id.value === '0') {
+      resultWrap.hidden = modalForm.elements.estado.value !== 'COMPLETADA';
+    }
+  });
+
+  for (const btn of modal?.querySelectorAll('[data-close-activity-modal]') ?? []) {
+    btn.addEventListener('click', () => modal.close());
+  }
+  modal?.addEventListener('cancel', (event) => {
+    if (savingActivity) event.preventDefault();
+  });
+
+  modalForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (savingActivity) return;
+    savingActivity = true;
+    modalSubmit.disabled = true;
+    modalError.hidden = true;
+    try {
+      const response = await fetch(modalForm.action, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: new URLSearchParams(new FormData(modalForm)),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.id) {
+        modalError.textContent = result.message || 'No se pudo guardar la actividad.';
+        modalError.hidden = false;
+        modalError.focus();
+        return;
+      }
+      modal.close();
+      const nextUrl = new URL(location.href);
+      nextUrl.searchParams.delete('nueva');
+      nextUrl.searchParams.delete('cuenta');
+      nextUrl.searchParams.delete('oportunidad');
+      if (calendarPage.dataset.calendarPage === 'agenda' && modalForm.elements.fecha.value) {
+        nextUrl.searchParams.set('fecha', modalForm.elements.fecha.value);
+      }
+      nextUrl.searchParams.set('toast', result.created ? 'actividad_creada' : 'actividad_actualizada');
+      location.assign(nextUrl.pathname + nextUrl.search);
+    } catch {
+      modalError.textContent = 'Error de conexión al guardar la actividad.';
+      modalError.hidden = false;
+    } finally {
+      savingActivity = false;
+      modalSubmit.disabled = false;
+    }
+  });
+
+  async function toggleActivityStatus(id, nextStatus, button) {
+    if (button) button.disabled = true;
+    try {
+      const response = await fetch('/app/calendario/actividades/estado', {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: new URLSearchParams({
+          csrf: payload.csrf || '',
+          id: String(id),
+          estado: nextStatus,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'No se pudo actualizar el estado.');
+      const item = activityById.get(Number(id));
+      if (item) {
+        item.estado = nextStatus;
+        item.overdue = nextStatus === 'PENDIENTE' && item.fecha < payload.today;
+      }
+      const row = document.querySelector(`.cal-act-row[data-activity-id="${CSS.escape(String(id))}"]`);
+      if (row) {
+        const done = nextStatus === 'COMPLETADA';
+        row.classList.toggle('is-done', done);
+        row.classList.toggle('is-overdue', Boolean(item?.overdue));
+        const btn = row.querySelector('[data-toggle-activity]');
+        if (btn) {
+          btn.classList.toggle('is-checked', done);
+          btn.dataset.nextStatus = done ? 'PENDIENTE' : 'COMPLETADA';
+          btn.title = done ? 'Marcar como pendiente' : 'Marcar como completada';
+        }
+      }
+      renderDayPanel();
+      window.CrmToast?.show({
+        title: nextStatus === 'COMPLETADA' ? 'Actividad completada' : 'Actividad reabierta',
+        message: result.titulo || item?.titulo || 'Estado actualizado.',
+        variant: nextStatus === 'COMPLETADA' ? 'success' : 'default',
+        duration: 6000,
+        actions: result.previousStatus
+          ? {
+              label: 'Deshacer',
+              variant: 'outline',
+              onClick: () => void toggleActivityStatus(id, result.previousStatus),
+            }
+          : undefined,
+      });
+    } catch (error) {
+      window.CrmToast?.show({
+        title: 'Error al actualizar',
+        message: error.message || 'No se pudo cambiar el estado de la actividad.',
+        variant: 'error',
+        duration: 5000,
+      });
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function formatDayHeading(iso) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+    const [y, m, d] = iso.split('-').map(Number);
+    const text = new Intl.DateTimeFormat('es-CO', {
+      timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long',
+    }).format(new Date(Date.UTC(y, m - 1, d)));
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  const dayPanelTitle = document.querySelector('[data-day-panel-title]');
+  const dayPanelBody = document.querySelector('[data-day-panel-body]');
+
+  function renderDayPanel() {
+    if (!dayPanelBody || !dayPanelTitle) return;
+    dayPanelTitle.textContent = formatDayHeading(selectedDate);
+    const dayActs = visibleLayers.activities ? activityList.filter((a) => a.fecha === selectedDate) : [];
+    const dayMs = visibleLayers.milestones ? milestoneList.filter((m) => m.fecha_cierre === selectedDate) : [];
+
+    if (!dayActs.length && !dayMs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cal-panel-empty';
+      const p = document.createElement('p');
+      p.textContent = 'No hay eventos programados para este día.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn secondary';
+      btn.textContent = 'Agendar actividad';
+      btn.addEventListener('click', () => openActivityModal({ fecha: selectedDate }));
+      empty.append(p, btn);
+      dayPanelBody.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const act of dayActs) {
+      const done = act.estado === 'COMPLETADA';
+      const card = document.createElement('article');
+      card.className = `cal-panel-card tone-${act.typeTone}${done ? ' is-done' : ''}${act.overdue ? ' is-overdue' : ''}`;
+
+      const top = document.createElement('div');
+      top.className = 'cal-panel-card-top';
+
+      const checkBtn = document.createElement('button');
+      checkBtn.type = 'button';
+      checkBtn.className = 'cal-check-btn' + (done ? ' is-checked' : '');
+      checkBtn.title = done ? 'Marcar como pendiente' : 'Marcar como completada';
+      checkBtn.setAttribute('aria-label', checkBtn.title);
+      checkBtn.append(calSvg(['M20 6 9 17l-5-5'], 13));
+      checkBtn.addEventListener('click', () => void toggleActivityStatus(act.id, done ? 'PENDIENTE' : 'COMPLETADA', checkBtn));
+
+      const meta = document.createElement('div');
+      meta.className = 'cal-panel-meta';
+      const badge = document.createElement('span');
+      badge.className = `cal-badge tone-${act.typeTone}`;
+      badge.textContent = act.typeLabel;
+      const time = document.createElement('small');
+      time.textContent = act.timeLabel;
+      meta.append(badge, time);
+      if (act.overdue) {
+        const od = document.createElement('span');
+        od.className = 'cal-overdue-pill';
+        od.textContent = 'Vencida';
+        meta.append(od);
+      }
+      top.append(checkBtn, meta);
+
+      const heading = document.createElement('h3');
+      heading.textContent = act.titulo;
+      card.append(top, heading);
+
+      if (act.cuenta_nombre || act.oportunidad_id) {
+        const links = document.createElement('div');
+        links.className = 'cal-panel-links';
+        if (act.cuenta_id && payload.canOpenAccounts) {
+          const a = document.createElement('a');
+          a.className = 'cal-link-chip';
+          a.href = '/clientes/' + act.cuenta_id;
+          a.textContent = act.cuenta_nombre || 'Cuenta';
+          links.append(a);
+        } else if (act.cuenta_nombre) {
+          const s = document.createElement('span');
+          s.className = 'cal-link-chip';
+          s.textContent = act.cuenta_nombre;
+          links.append(s);
+        }
+        if (act.oportunidad_id) {
+          const o = document.createElement('a');
+          o.className = 'cal-opt-chip';
+          o.href = payload.canOpenOpportunities ? '/portal/oportunidades?editar=' + act.oportunidad_id : '/app/oportunidades/forecast';
+          o.textContent = 'OPT-' + act.oportunidad_id;
+          links.append(o);
+        }
+        card.append(links);
+      }
+
+      if (act.ubicacion) {
+        const loc = document.createElement('p');
+        loc.className = 'cal-panel-loc';
+        if (act.isUrlLocation) {
+          const a = document.createElement('a');
+          a.href = act.ubicacion;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = act.ubicacion;
+          loc.append(a);
+        } else {
+          loc.textContent = act.ubicacion;
+        }
+        card.append(loc);
+      }
+      if (act.notas) {
+        const notes = document.createElement('p');
+        notes.className = 'cal-panel-notes';
+        notes.textContent = act.notas;
+        card.append(notes);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'cal-panel-foot';
+      const owner = document.createElement('small');
+      owner.textContent = act.responsable_nombre || '';
+
+      const actions = document.createElement('div');
+      actions.className = 'cal-panel-actions';
+
+      const gcal = document.createElement('a');
+      gcal.className = 'icon-btn';
+      gcal.href = act.gcalUrl;
+      gcal.target = '_blank';
+      gcal.rel = 'noopener noreferrer';
+      gcal.title = 'Agregar a Google Calendar';
+      gcal.setAttribute('aria-label', 'Agregar a Google Calendar');
+      gcal.append(calSvg(['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'], 14));
+
+      const ics = document.createElement('a');
+      ics.className = 'icon-btn';
+      ics.href = act.icsUrl;
+      ics.title = 'Descargar .ics';
+      ics.setAttribute('aria-label', 'Descargar .ics');
+      ics.append(calSvg(['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'], 14));
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'icon-btn';
+      editBtn.title = 'Editar actividad';
+      editBtn.setAttribute('aria-label', 'Editar actividad');
+      editBtn.append(calSvg(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'], 14));
+      editBtn.addEventListener('click', () => openActivityModal({ activity: act }));
+
+      const delForm = document.createElement('form');
+      delForm.method = 'post';
+      delForm.action = '/app/calendario/actividades/eliminar';
+      const csrfIn = document.createElement('input');
+      csrfIn.type = 'hidden'; csrfIn.name = 'csrf'; csrfIn.value = payload.csrf || '';
+      const idIn = document.createElement('input');
+      idIn.type = 'hidden'; idIn.name = 'id'; idIn.value = String(act.id);
+      const delBtn = document.createElement('button');
+      delBtn.type = 'submit';
+      delBtn.className = 'icon-btn danger';
+      delBtn.title = 'Eliminar actividad';
+      delBtn.setAttribute('aria-label', 'Eliminar actividad');
+      delBtn.dataset.confirm = `¿Eliminar la actividad «${act.titulo}»?`;
+      delBtn.dataset.confirmTitle = 'Eliminar actividad';
+      delBtn.append(calSvg(['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'], 14));
+      delForm.append(csrfIn, idIn, delBtn);
+
+      actions.append(gcal, ics, editBtn, delForm);
+      foot.append(owner, actions);
+      card.append(foot);
+      frag.append(card);
+    }
+
+    if (dayMs.length) {
+      const divider = document.createElement('p');
+      divider.className = 'cal-panel-section-label';
+      divider.textContent = 'Cierres previstos en Forecast';
+      frag.append(divider);
+      for (const ms of dayMs) {
+        const card = document.createElement('article');
+        card.className = 'cal-panel-card cal-panel-milestone';
+        const top = document.createElement('div');
+        top.className = 'cal-panel-meta';
+        const badge = document.createElement('span');
+        badge.className = 'cal-badge tone-emerald';
+        badge.textContent = `OPT-${ms.id} · ${ms.stageLabel}`;
+        const val = document.createElement('strong');
+        val.className = 'cal-panel-amount';
+        val.textContent = ms.amountLabel;
+        top.append(badge, val);
+
+        const title = document.createElement('h3');
+        title.textContent = ms.razon_social || 'Oportunidad';
+        const sub = document.createElement('p');
+        sub.className = 'cal-panel-notes';
+        sub.textContent = [ms.lineas_solucion, ms.asesor].filter(Boolean).join(' · ');
+
+        const foot = document.createElement('div');
+        foot.className = 'cal-panel-foot';
+        const schedBtn = document.createElement('button');
+        schedBtn.type = 'button';
+        schedBtn.className = 'cal-quick-followup';
+        schedBtn.textContent = '+ Agendar seguimiento';
+        schedBtn.addEventListener('click', () => openActivityModal({
+          fecha: selectedDate,
+          tipo: 'SEGUIMIENTO',
+          titulo: `Seguimiento cierre ${ms.razon_social}`,
+          cuenta: ms.cliente_id,
+          oportunidad: ms.id,
+        }));
+        foot.append(schedBtn);
+        if (payload.canOpenOpportunities) {
+          const link = document.createElement('a');
+          link.className = 'cal-opt-chip';
+          link.href = '/portal/oportunidades?editar=' + ms.id;
+          link.textContent = 'Abrir OPT';
+          foot.append(link);
+        }
+        card.append(top, title, sub, foot);
+        frag.append(card);
+      }
+    }
+    dayPanelBody.replaceChildren(frag);
+  }
+
+  for (const btn of document.querySelectorAll('[data-open-activity-modal]')) {
+    btn.addEventListener('click', () => openActivityModal({ fecha: selectedDate }));
+  }
+  document.querySelector('[data-add-selected-day]')?.addEventListener('click', () => {
+    openActivityModal({ fecha: selectedDate });
+  });
+
+  calendarPage.addEventListener('click', (event) => {
+    const addBtn = event.target.closest('[data-add-on-date]');
+    if (addBtn) {
+      event.stopPropagation();
+      openActivityModal({ fecha: addBtn.dataset.addOnDate });
+      return;
+    }
+    const toggleBtn = event.target.closest('[data-toggle-activity]');
+    if (toggleBtn) {
+      event.stopPropagation();
+      void toggleActivityStatus(Number(toggleBtn.dataset.toggleActivity), toggleBtn.dataset.nextStatus, toggleBtn);
+      return;
+    }
+    const editBtn = event.target.closest('[data-edit-activity]');
+    if (editBtn) {
+      event.stopPropagation();
+      const act = activityById.get(Number(editBtn.dataset.editActivity));
+      if (act) openActivityModal({ activity: act });
+      return;
+    }
+    const layerBtn = event.target.closest('[data-cal-toggle-layer]');
+    if (layerBtn) {
+      const layer = layerBtn.dataset.calToggleLayer;
+      visibleLayers[layer] = !visibleLayers[layer];
+      layerBtn.classList.toggle('is-on', visibleLayers[layer]);
+      layerBtn.setAttribute('aria-pressed', String(visibleLayers[layer]));
+      for (const el of calendarPage.querySelectorAll(`[data-cal-layer="${CSS.escape(layer)}"]`)) {
+        el.hidden = !visibleLayers[layer];
+      }
+      renderDayPanel();
+      return;
+    }
+    const dayCell = event.target.closest('[data-cal-day]');
+    if (dayCell) {
+      selectedDate = dayCell.dataset.calDay;
+      for (const other of calendarPage.querySelectorAll('[data-cal-day].is-selected')) {
+        other.classList.remove('is-selected');
+      }
+      dayCell.classList.add('is-selected');
+      renderDayPanel();
+    }
+  });
+
+  document.querySelector('#detail-drawer')?.addEventListener('click', (event) => {
+    const editBtn = event.target.closest('[data-drawer-edit-activity]');
+    if (!editBtn) return;
+    const act = activityById.get(Number(editBtn.dataset.editActivity));
+    document.querySelector('#detail-drawer')?.close();
+    if (act) openActivityModal({ activity: act });
+  });
+
+  for (const sel of calendarPage.querySelectorAll('.cal-inline-filters select')) {
+    sel.addEventListener('change', () => sel.form.requestSubmit());
+  }
+
+  renderDayPanel();
+
+  if (payload.autoOpen) {
+    openActivityModal(payload.autoOpen);
+    const clean = new URL(location.href);
+    clean.searchParams.delete('nueva');
+    history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+  }
+}

@@ -936,6 +936,7 @@ export function commercialDashboard(
   </section>`;
 
   const groups = commercialPriorities(opportunities, today);
+  const canScheduleCalendar = canVisitModulePath(user, '/app/calendario');
   const date = (value: string) => value.split('-').reverse().join('/');
   const priorities = `<section id="prioridades" class="co-card co-priorities" aria-labelledby="priority-title">
     <header class="co-card-heading co-priority-heading">
@@ -948,11 +949,19 @@ export function commercialDashboard(
     ${groups.map((group, index) => `<div id="priority-${group.key}" ${index ? 'hidden' : ''}>
       <div class="co-table-wrap" tabindex="0" role="region" aria-label="${group.label}"><table class="co-table co-priority-table">
       <thead><tr><th scope="col">Cuenta / solución</th><th scope="col">Valor estimado</th><th scope="col">Cierre previsto</th><th scope="col">Acción</th></tr></thead>
-      <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => `<tr>
+      <tbody>${group.items.length ? group.items.slice(0, 5).map((item) => {
+        const canEditOpp = canOpenOpportunity && canEditCommercialOpportunity(user, item.asesor_id, item.creada_por, item.tienda, item.asignada_por_equipo);
+        const scheduleHref = `/app/calendario?nueva=1&oportunidad=${Number(item.id)}${Number(item.cliente_id) ? '&cuenta=' + Number(item.cliente_id) : ''}`;
+        const actionsHtml = [
+          canEditOpp ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '',
+          canScheduleCalendar ? `<a class="co-action" href="${e(scheduleHref)}" title="Agendar seguimiento en Calendario">${icon('CalendarPlus')}Agendar</a>` : '',
+        ].filter(Boolean).join(' ');
+        return `<tr>
         <td><strong>${e(item.razon_social || 'Sin cuenta asociada')}</strong><small>${e(item.lineas_solucion || 'Sin solución registrada')} · ${e(item.asesor || 'Sin asesor registrado')}</small></td>
         <td>${money(amount(item))}</td><td>${item.days === null ? 'Sin fecha' : `<time datetime="${item.closeDate}">${date(item.closeDate)}</time><small${item.days < 0 ? ' class="co-overdue"' : ''}>${item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Cierra hoy' : `En ${item.days} días`}</small>`}</td>
-        <td>${canOpenOpportunity && canEditCommercialOpportunity(user, item.asesor_id, item.creada_por, item.tienda, item.asignada_por_equipo) ? linkButton('/portal/oportunidades?editar=' + Number(item.id), 'Revisar') : '—'}</td>
-      </tr>`).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
+        <td><div class="co-priority-actions">${actionsHtml || '—'}</div></td>
+      </tr>`;
+      }).join('') : `<tr><td class="co-priority-empty" colspan="4">${icon('CircleCheck')} ${group.key === 'all' ? 'No hay oportunidades por atender con los filtros actuales.' : 'No hay oportunidades en este grupo con los filtros actuales.'}</td></tr>`}</tbody></table></div>
       <span data-priority-caption class="co-sr-only">${Math.min(5, group.items.length)} de ${group.items.length} oportunidades</span>
     </div>`).join('')}
     <span data-priority-announcement class="co-sr-only" role="status"></span>
@@ -1362,6 +1371,9 @@ export function customerPage(
     `<a class="icon-btn" href="${href}" title="${e(label)}" aria-label="${e(label)}">${icon(symbol)}</a>`;
   const dossierActions =
     (admin ? dossierBtn(`/portal/clientes?editar=${c.id}`, 'Pencil', 'Editar cuenta') : '') +
+    (staff && canVisitModulePath(user, '/app/calendario')
+      ? dossierBtn(`/app/calendario?nueva=1&cuenta=${c.id}`, 'CalendarPlus', 'Agendar actividad')
+      : '') +
     (manage && plpActive && canListAccounts
       ? dossierBtn(`/portal/clientes?ajuste=${c.id}`, 'SlidersHorizontal', admin ? 'Ajustar nivel VIP' : 'Solicitar cambio de nivel VIP')
       : '') +

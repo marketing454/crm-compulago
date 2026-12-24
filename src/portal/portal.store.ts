@@ -11,6 +11,7 @@ import { createPool, Pool, RowDataPacket } from 'mysql2/promise';
 import { accountDocument, invalidAccountDocumentFields, validContactPhone } from './accounts';
 import { accountStatuses, commercialOpportunityAccount, companyTypes, contactRoles, segmentLabels, verticalSegments } from './sections';
 import { OpportunityStage, forecastStageStates, isOpportunityWorkflowStage, opportunityAge, opportunityBillingDay, opportunityCreatedDay, opportunityWorkflow, parseOpportunityAmount, validOpportunityDate } from './opportunities';
+import { type ActivityStatus, type CalendarActivity, type ForecastMilestone, isActivityStatus, parseActivityForm } from './calendar';
 import { crmEnv } from '../runtime-config';
 import { canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerId, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, executiveOpportunitySql, isCommercialExecutive, isSuperAdmin, pendingStoreOpportunitySql, staffProfileLabel, type ManagedCorporateProfile } from './corporate-profiles';
 import { canSeeAccounts, canSeeOpportunities, canVisitModulePath, hiddenProfileSections } from './module-access';
@@ -120,6 +121,40 @@ export class PortalStore implements OnApplicationShutdown {
     await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
     await this.query('SELECT destinatario_id,monto,venta_total_erp FROM crm_metas_comerciales LIMIT 0');
     await this.query('SELECT u.asignada_por_equipo,o.asignada_por_equipo FROM usuarios u JOIN oportunidades o LIMIT 0');
+    const [activitiesTable] = await this.query(
+      "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crm_actividades'",
+    );
+    if (!activitiesTable) {
+      try {
+        await this.query(`CREATE TABLE IF NOT EXISTS crm_actividades (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          titulo VARCHAR(180) NOT NULL,
+          tipo VARCHAR(24) NOT NULL DEFAULT 'SEGUIMIENTO',
+          fecha DATE NOT NULL,
+          hora_inicio TIME NULL,
+          hora_fin TIME NULL,
+          estado VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
+          prioridad VARCHAR(12) NOT NULL DEFAULT 'MEDIA',
+          cuenta_id INT NULL,
+          oportunidad_id INT NULL,
+          responsable_id INT NOT NULL,
+          creado_por INT NOT NULL,
+          ubicacion VARCHAR(255) NULL,
+          notas TEXT NULL,
+          resultado TEXT NULL,
+          completada_en TIMESTAMP NULL,
+          creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_act_fecha (fecha),
+          INDEX idx_act_responsable (responsable_id, estado, fecha),
+          INDEX idx_act_cuenta (cuenta_id),
+          INDEX idx_act_oportunidad (oportunidad_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      } catch {
+        throw new Error('Aplica calendario-crm.sql para habilitar el módulo de Calendario y Actividades.');
+      }
+    }
+    await this.query('SELECT id,titulo,tipo,fecha,estado,prioridad,responsable_id FROM crm_actividades LIMIT 0');
     if (withSessions) await this.query('SELECT session_id,generation,payload,expires_at FROM portal_sessions LIMIT 0');
   }
 
@@ -1179,6 +1214,287 @@ export class PortalStore implements OnApplicationShutdown {
         formattedDate: formatTs(row.ts),
         description: desc,
       };
+    });
+  }
+
+  async calendarData(
+    user: User,
+    options: {
+      rangeStart?: string;
+      rangeEnd?: string;
+      responsable?: number;
+      tipo?: string;
+      estado?: string;
+      prioridad?: string;
+      includeMilestones?: boolean;
+    } = {},
+  ) {
+    const team = canViewCommercialTeam(user);
+    const where: string[] = [];
+    const args: (number | string)[] = [];
+    if (!team) {
+      where.push('(a.responsable_id=? OR a.creado_por=?)');
+      args.push(user.id, user.id);
+    } else if (options.responsable) {
+      where.push('a.responsable_id=?');
+      args.push(options.responsable);
+    }
+    if (options.rangeStart) {
+      where.push('a.fecha >= ?');
+      args.push(options.rangeStart);
+    }
+    if (options.rangeEnd) {
+      where.push('a.fecha <= ?');
+      args.push(options.rangeEnd);
+    }
+    if (options.tipo) {
+      where.push('a.tipo=?');
+      args.push(options.tipo);
+    }
+    if (options.estado) {
+      where.push('a.estado=?');
+      args.push(options.estado);
+    }
+    if (options.prioridad) {
+      where.push('a.prioridad=?');
+      args.push(options.prioridad);
+    }
+    const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+
+    const milestoneWhere = [
+      executiveOpportunitySql,
+      'o.fecha_cierre IS NOT NULL',
+      "o.estado NOT IN ('F','GANADA','PERDIDA','ABANDONADA')",
+    ];
+    const milestoneArgs: (number | string)[] = [];
+    if (!team) {
+      milestoneWhere.push(commercialOpportunityOwnerSql(user) + '=?');
+      milestoneArgs.push(user.id);
+    } else if (options.responsable) {
+      milestoneWhere.push('o.asesor_id=?');
+      milestoneArgs.push(options.responsable);
+    }
+    if (options.rangeStart) {
+      milestoneWhere.push('o.fecha_cierre >= ?');
+      milestoneArgs.push(options.rangeStart);
+    }
+    if (options.rangeEnd) {
+      milestoneWhere.push('o.fecha_cierre <= ?');
+      milestoneArgs.push(options.rangeEnd);
+    }
+    const accountJoin = commercialOpportunityAccount(user);
+
+    const [activities, milestones, accounts, opportunities, advisors] = await Promise.all([
+      this.query<RowDataPacket>(
+        `SELECT a.id, a.titulo, a.tipo, DATE_FORMAT(a.fecha,'%Y-%m-%d') fecha,
+          TIME_FORMAT(a.hora_inicio,'%H:%i') hora_inicio, TIME_FORMAT(a.hora_fin,'%H:%i') hora_fin,
+          a.estado, a.prioridad, a.cuenta_id, a.oportunidad_id, a.responsable_id, a.creado_por,
+          a.ubicacion, a.notas, a.resultado,
+          COALESCE(NULLIF(c.nombre_empresa,''), c.nombre) cuenta_nombre, c.tax_id cuenta_nit,
+          o.lineas_solucion oportunidad_solucion, o.estado oportunidad_estado,
+          r.nombre responsable_nombre, cr.nombre creador_nombre
+         FROM crm_actividades a
+         LEFT JOIN usuarios c ON c.id=a.cuenta_id
+         LEFT JOIN oportunidades o ON o.id=a.oportunidad_id
+         LEFT JOIN usuarios r ON r.id=a.responsable_id
+         LEFT JOIN usuarios cr ON cr.id=a.creado_por
+         ${whereSql}
+         ORDER BY a.fecha ASC, COALESCE(a.hora_inicio, '23:59:59') ASC, a.id DESC`,
+        args,
+      ),
+      options.includeMilestones && canSeeOpportunities(user)
+        ? this.query<RowDataPacket>(
+            `SELECT o.id, o.cliente_id, ${accountJoin.name} razon_social, ${accountJoin.nit} nit,
+              o.estado, DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre, o.valor_estimado,
+              o.lineas_solucion, COALESCE(u.nombre, o.asesor_nombre, 'Sin asignar') asesor,
+              o.asesor_id, o.creada_por, o.tienda, o.asignada_por_equipo
+             FROM oportunidades o
+             LEFT JOIN usuarios u ON u.id=o.asesor_id
+             ${accountJoin.join}
+             WHERE ${milestoneWhere.join(' AND ')}
+             ORDER BY o.fecha_cierre ASC, o.valor_estimado DESC`,
+            milestoneArgs,
+          )
+        : [],
+      canSeeAccounts(user)
+        ? this.query<RowDataPacket>(
+            "SELECT id, COALESCE(NULLIF(nombre_empresa,''), nombre) nombre, tax_id FROM usuarios WHERE rol='CLIENTE'" +
+              (team ? '' : ' AND ' + commercialAccountOwnerSql(user) + '=?') + ' ORDER BY nombre, id',
+            team ? [] : [user.id],
+          )
+        : [],
+      canSeeOpportunities(user)
+        ? this.query<RowDataPacket>(
+            `SELECT o.id, o.cliente_id, ${accountJoin.name} razon_social, o.estado, o.lineas_solucion
+             FROM oportunidades o ${accountJoin.join}
+             WHERE ${executiveOpportunitySql}${team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?'}
+             ORDER BY o.id DESC LIMIT 250`,
+            team ? [] : [user.id],
+          )
+        : [],
+      team
+        ? this.query<RowDataPacket>(
+            "SELECT id, nombre, rol, perfil_corporativo FROM usuarios WHERE rol IN ('ADMIN','SOPORTE') ORDER BY nombre, id",
+          )
+        : [{ id: user.id, nombre: user.nombre, rol: user.rol, perfil_corporativo: user.perfil_corporativo ?? null } as unknown as RowDataPacket],
+    ]);
+
+    return {
+      activities: activities as unknown as CalendarActivity[],
+      milestones: milestones as unknown as ForecastMilestone[],
+      accounts,
+      opportunities,
+      advisors,
+    };
+  }
+
+  async activityById(user: User, id: number): Promise<CalendarActivity | null> {
+    const team = canViewCommercialTeam(user);
+    const [row] = await this.query<RowDataPacket>(
+      `SELECT a.id, a.titulo, a.tipo, DATE_FORMAT(a.fecha,'%Y-%m-%d') fecha,
+        TIME_FORMAT(a.hora_inicio,'%H:%i') hora_inicio, TIME_FORMAT(a.hora_fin,'%H:%i') hora_fin,
+        a.estado, a.prioridad, a.cuenta_id, a.oportunidad_id, a.responsable_id, a.creado_por,
+        a.ubicacion, a.notas, a.resultado,
+        COALESCE(NULLIF(c.nombre_empresa,''), c.nombre) cuenta_nombre, c.tax_id cuenta_nit,
+        o.lineas_solucion oportunidad_solucion, o.estado oportunidad_estado,
+        r.nombre responsable_nombre, cr.nombre creador_nombre
+       FROM crm_actividades a
+       LEFT JOIN usuarios c ON c.id=a.cuenta_id
+       LEFT JOIN oportunidades o ON o.id=a.oportunidad_id
+       LEFT JOIN usuarios r ON r.id=a.responsable_id
+       LEFT JOIN usuarios cr ON cr.id=a.creado_por
+       WHERE a.id=?${team ? '' : ' AND (a.responsable_id=? OR a.creado_por=?)'}`,
+      team ? [id] : [id, user.id, user.id],
+    );
+    return (row as unknown as CalendarActivity | undefined) ?? null;
+  }
+
+  async saveActivity(user: User, id: number, form: Record<string, unknown>, ip: string) {
+    let parsed;
+    try {
+      parsed = parseActivityForm(form);
+    } catch (error) {
+      throw new OperationError(error instanceof Error ? error.message : 'Revisa los datos de la actividad.');
+    }
+    const team = canViewCommercialTeam(user);
+    const ownerId = team && parsed.responsable_id ? parsed.responsable_id : user.id;
+
+    return this.transaction(async (db) => {
+      if (team && parsed.responsable_id) {
+        const [[owner]] = await db.execute<RowDataPacket[]>(
+          "SELECT id FROM usuarios WHERE id=? AND rol IN ('ADMIN','SOPORTE')",
+          [ownerId],
+        );
+        if (!owner) throw new OperationError('Selecciona un responsable válido del equipo.');
+      }
+      if (parsed.cuenta_id) {
+        const [[acct]] = await db.execute<RowDataPacket[]>(
+          "SELECT id FROM usuarios WHERE id=? AND rol='CLIENTE'" +
+            (team ? '' : ' AND ' + commercialAccountOwnerSql(user) + '=?'),
+          team ? [parsed.cuenta_id] : [parsed.cuenta_id, user.id],
+        );
+        if (!acct) throw new OperationError('La cuenta seleccionada no está disponible.');
+      }
+      let linkedAccountId = parsed.cuenta_id;
+      if (parsed.oportunidad_id) {
+        const [[opp]] = await db.execute<RowDataPacket[]>(
+          `SELECT id, cliente_id FROM oportunidades o WHERE id=? AND ${executiveOpportunitySql}` +
+            (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?'),
+          team ? [parsed.oportunidad_id] : [parsed.oportunidad_id, user.id],
+        );
+        if (!opp) throw new OperationError('La oportunidad seleccionada no está disponible.');
+        if (!linkedAccountId && opp.cliente_id) linkedAccountId = Number(opp.cliente_id);
+      }
+
+      if (id > 0) {
+        const [[existing]] = await db.execute<RowDataPacket[]>(
+          `SELECT id, estado FROM crm_actividades WHERE id=?${team ? '' : ' AND (responsable_id=? OR creado_por=?)'} FOR UPDATE`,
+          team ? [id] : [id, user.id, user.id],
+        );
+        if (!existing) throw new OperationError('La actividad ya no está disponible.');
+        const completedSql = parsed.estado === 'COMPLETADA'
+          ? (existing.estado === 'COMPLETADA' ? 'completada_en' : 'NOW()')
+          : 'NULL';
+        await db.execute(
+          `UPDATE crm_actividades SET titulo=?, tipo=?, fecha=?, hora_inicio=?, hora_fin=?, estado=?, prioridad=?,
+            cuenta_id=?, oportunidad_id=?, responsable_id=?, ubicacion=?, notas=?, resultado=?, completada_en=${completedSql}
+           WHERE id=?`,
+          [
+            parsed.titulo, parsed.tipo, parsed.fecha, parsed.hora_inicio, parsed.hora_fin,
+            parsed.estado, parsed.prioridad, linkedAccountId, parsed.oportunidad_id, ownerId,
+            parsed.ubicacion, parsed.notas, parsed.resultado, id,
+          ],
+        );
+        await db.execute(
+          'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+          [user.id, 'ACTIVIDAD_ACTUALIZAR', `Actividad #${id} · ${parsed.titulo}`.slice(0, 255), ip],
+        );
+        return { id, created: false };
+      }
+
+      const [res] = await db.execute<ResultSetHeader>(
+        `INSERT INTO crm_actividades(titulo, tipo, fecha, hora_inicio, hora_fin, estado, prioridad,
+          cuenta_id, oportunidad_id, responsable_id, creado_por, ubicacion, notas, resultado, completada_en)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,${parsed.estado === 'COMPLETADA' ? 'NOW()' : 'NULL'})`,
+        [
+          parsed.titulo, parsed.tipo, parsed.fecha, parsed.hora_inicio, parsed.hora_fin,
+          parsed.estado, parsed.prioridad, linkedAccountId, parsed.oportunidad_id, ownerId,
+          user.id, parsed.ubicacion, parsed.notas, parsed.resultado,
+        ],
+      );
+      const newId = res.insertId;
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'ACTIVIDAD_CREAR', `Actividad #${newId} · ${parsed.titulo}`.slice(0, 255), ip],
+      );
+      return { id: newId, created: true };
+    });
+  }
+
+  async setActivityStatus(user: User, id: number, nextStatus: ActivityStatus, resultado: string | null, ip: string) {
+    if (!isActivityStatus(nextStatus)) throw new OperationError('Estado de actividad no válido.');
+    const team = canViewCommercialTeam(user);
+    return this.transaction(async (db) => {
+      const [[existing]] = await db.execute<RowDataPacket[]>(
+        `SELECT id, titulo, estado FROM crm_actividades WHERE id=?${team ? '' : ' AND (responsable_id=? OR creado_por=?)'} FOR UPDATE`,
+        team ? [id] : [id, user.id, user.id],
+      );
+      if (!existing) return 'missing' as const;
+      const previous = String(existing.estado) as ActivityStatus;
+      const completedSql = nextStatus === 'COMPLETADA' ? 'NOW()' : 'NULL';
+      if (resultado !== null) {
+        await db.execute(
+          `UPDATE crm_actividades SET estado=?, resultado=?, completada_en=${completedSql} WHERE id=?`,
+          [nextStatus, resultado.trim().slice(0, 4000) || null, id],
+        );
+      } else {
+        await db.execute(
+          `UPDATE crm_actividades SET estado=?, completada_en=${completedSql} WHERE id=?`,
+          [nextStatus, id],
+        );
+      }
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'ACTIVIDAD_ESTADO', `Actividad #${id} · ${previous} → ${nextStatus} · ${existing.titulo}`.slice(0, 255), ip],
+      );
+      return { id, titulo: String(existing.titulo), previousStatus: previous, status: nextStatus };
+    });
+  }
+
+  async deleteActivity(user: User, id: number, ip: string) {
+    const team = canViewCommercialTeam(user);
+    return this.transaction(async (db) => {
+      const [[existing]] = await db.execute<RowDataPacket[]>(
+        `SELECT id, titulo FROM crm_actividades WHERE id=?${team ? '' : ' AND (responsable_id=? OR creado_por=?)'} FOR UPDATE`,
+        team ? [id] : [id, user.id, user.id],
+      );
+      if (!existing) return false;
+      await db.execute('DELETE FROM crm_actividades WHERE id=?', [id]);
+      await db.execute(
+        'INSERT INTO audit_logs(user_id,event_type,description,ip_address) VALUES(?,?,?,?)',
+        [user.id, 'ACTIVIDAD_ELIMINAR', `Actividad #${id} · ${existing.titulo}`.slice(0, 255), ip],
+      );
+      return true;
     });
   }
 

@@ -1,8 +1,10 @@
 import { commercialGoalForm, contactPage, corporateAssignmentOptions, forecastOpportunityDialog, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
+import { activityIcs, calendarMonthGrid, calendarWeekRange, isActivityPriority, isActivityStatus, isActivityType } from './calendar';
+import { calendarActivitiesPage, calendarAgendaPage } from './calendar-views';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
-import { isOpportunityGroup, isOpportunityWorkflowStage, opportunityAge, opportunityGroups, opportunityProbability, opportunityStateLabel, opportunityStates } from './opportunities';
+import { isOpportunityGroup, isOpportunityWorkflowStage, opportunityAge, opportunityGroups, opportunityProbability, opportunityStateLabel, opportunityStates, opportunityToday, validOpportunityDate } from './opportunities';
 import { readFileSync } from 'node:fs';
 import {
   accountStatuses,
@@ -159,6 +161,9 @@ const toastMessages: Record<string, { title: string; text: string; variant: 'def
   ayuda: { title: 'Aviso enviado', text: 'Tu asesor recibió el aviso en el portal.', variant: 'default' },
   actualizado: { title: 'Ticket actualizado', text: 'Ticket actualizado correctamente.', variant: 'success' },
   clave: { title: 'Contraseña actualizada', text: 'Tu nueva contraseña ya está activa.', variant: 'success' },
+  actividad_creada: { title: 'Actividad agendada', text: 'La actividad quedó registrada en tu calendario.', variant: 'success' },
+  actividad_actualizada: { title: 'Actividad actualizada', text: 'Los cambios de la actividad se guardaron.', variant: 'success' },
+  actividad_eliminada: { title: 'Actividad eliminada', text: 'La actividad fue eliminada del calendario.', variant: 'warning' },
 };
 
 function csvCell(value: unknown) {
@@ -510,6 +515,199 @@ class PortalController {
     const item = group.items?.find((i) => i.slug === (subKey ?? ''));
     if (!item) return reply.code(404).send();
     return this.render(reply, request, user, item.label, comingSoonPage(group, item, user));
+  }
+
+  @Get('/app/calendario')
+  async calendarAgenda(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    if (user.rol === 'CLIENTE') return reply.code(403).send();
+    const query = (request.query ?? {}) as Record<string, string>;
+    const today = opportunityToday();
+    const view = query.vista === 'semana' ? 'semana' : 'mes';
+    const monthKey = /^\d{4}-\d{2}$/.test(query.mes ?? '')
+      ? query.mes
+      : (validOpportunityDate(query.fecha ?? '') ? query.fecha.slice(0, 7) : today.slice(0, 7));
+    const anchorDate = validOpportunityDate(query.fecha ?? '') ? query.fecha : (monthKey === today.slice(0, 7) ? today : `${monthKey}-01`);
+    const range = view === 'semana' ? calendarWeekRange(anchorDate, today) : calendarMonthGrid(monthKey, today);
+    const selectedDate = validOpportunityDate(query.fecha ?? '')
+      ? query.fecha
+      : (today >= range.rangeStart && today <= range.rangeEnd ? today : (view === 'semana' ? range.rangeStart : `${monthKey}-01`));
+    const tipo = isActivityType(query.tipo) ? query.tipo : undefined;
+    const estado = isActivityStatus(query.estado) ? query.estado : undefined;
+    const responsable = canViewCommercialTeam(user) ? positiveInt(query.responsable) || undefined : undefined;
+
+    const data = await this.store.calendarData(user, {
+      rangeStart: range.rangeStart,
+      rangeEnd: range.rangeEnd,
+      tipo,
+      estado,
+      responsable,
+      includeMilestones: true,
+    });
+    const autoOpen = query.nueva === '1'
+      ? {
+          fecha: validOpportunityDate(query.fecha ?? '') ? query.fecha : today,
+          cuenta: positiveInt(query.cuenta) || undefined,
+          oportunidad: positiveInt(query.oportunidad) || undefined,
+        }
+      : undefined;
+
+    return this.render(
+      reply,
+      request,
+      user,
+      'Agenda comercial',
+      calendarAgendaPage(user, token(request), {
+        view,
+        monthKey,
+        anchorDate,
+        selectedDate,
+        filters: { tipo, estado, responsable },
+        ...data,
+        autoOpen,
+      }),
+    );
+  }
+
+  @Get('/app/calendario/actividades')
+  async calendarActivities(@Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user) return reply.redirect('/login', HttpStatus.FOUND);
+    if (user.rol === 'CLIENTE') return reply.code(403).send();
+    const query = (request.query ?? {}) as Record<string, string>;
+    const validTabs = ['vencidas', 'hoy', 'semana', 'completadas', 'todas'] as const;
+    const tab = (validTabs as readonly string[]).includes(query.tab ?? '')
+      ? (query.tab as (typeof validTabs)[number])
+      : 'hoy';
+    const tipo = isActivityType(query.tipo) ? query.tipo : undefined;
+    const prioridad = isActivityPriority(query.prioridad) ? query.prioridad : undefined;
+    const responsable = canViewCommercialTeam(user) ? positiveInt(query.responsable) || undefined : undefined;
+
+    const data = await this.store.calendarData(user, {
+      tipo,
+      prioridad,
+      responsable,
+      includeMilestones: false,
+    });
+    const today = opportunityToday();
+    const autoOpen = query.nueva === '1'
+      ? {
+          fecha: validOpportunityDate(query.fecha ?? '') ? query.fecha : today,
+          cuenta: positiveInt(query.cuenta) || undefined,
+          oportunidad: positiveInt(query.oportunidad) || undefined,
+        }
+      : undefined;
+
+    return this.render(
+      reply,
+      request,
+      user,
+      'Actividades',
+      calendarActivitiesPage(user, token(request), {
+        tab,
+        filters: { tipo, prioridad, responsable },
+        activities: data.activities,
+        accounts: data.accounts,
+        opportunities: data.opportunities,
+        advisors: data.advisors,
+        autoOpen,
+      }),
+    );
+  }
+
+  @Get('/app/calendario/actividades/:id.ics')
+  async downloadActivityIcs(@Param('id') value: string, @Req() request: FastifyRequest, @Res() reply: FastifyReply) {
+    const user = await this.currentUser(request);
+    if (!user || user.rol === 'CLIENTE') return reply.code(403).send();
+    const id = positiveInt(value);
+    if (!id) return reply.code(400).send();
+    const activity = await this.store.activityById(user, id);
+    if (!activity) return reply.code(404).send();
+    return reply
+      .type('text/calendar; charset=utf-8')
+      .header('Cache-Control', 'private, no-store')
+      .header('Content-Disposition', `attachment; filename="actividad-${id}.ics"`)
+      .send(activityIcs(activity));
+  }
+
+  @Post('/app/calendario/actividades/guardar')
+  @RouteConfig({ rateLimit: { max: 40, timeWindow: '1 minute' } })
+  async saveCalendarActivity(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || user.rol === 'CLIENTE' || !form || !checkToken(request, form.csrf)) {
+      return reply.code(403).send({ message: 'Se requiere una sesión autorizada para guardar la actividad.' });
+    }
+    const id = typeof form.id === 'string' && /^\d+$/.test(form.id) ? Number(form.id) : 0;
+    try {
+      const saved = await this.store.saveActivity(user, id, form, request.ip);
+      if (!request.headers.accept?.includes('application/json')) {
+        return reply.redirect(
+          `/app/calendario?toast=${saved.created ? 'actividad_creada' : 'actividad_actualizada'}`,
+          HttpStatus.SEE_OTHER,
+        );
+      }
+      return reply.code(saved.created ? 201 : 200).send(saved);
+    } catch (error) {
+      if (error instanceof OperationError) return reply.code(422).send({ message: error.message });
+      throw error;
+    }
+  }
+
+  @Post('/app/calendario/actividades/estado')
+  async updateCalendarActivityStatus(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || user.rol === 'CLIENTE' || !form || !checkToken(request, form.csrf)) {
+      return reply.code(403).send({ message: 'No tienes permiso para actualizar esta actividad.' });
+    }
+    const id = typeof form.id === 'string' ? positiveInt(form.id) : undefined;
+    const estado = form.estado;
+    if (!id || !isActivityStatus(estado)) {
+      return reply.code(400).send({ message: 'Revisa la actividad y el estado indicado.' });
+    }
+    const resultado = typeof form.resultado === 'string' ? form.resultado : null;
+    try {
+      const result = await this.store.setActivityStatus(user, id, estado, resultado, request.ip);
+      if (result === 'missing') return reply.code(404).send({ message: 'La actividad ya no está disponible.' });
+      return reply.code(200).send(result);
+    } catch (error) {
+      if (error instanceof OperationError) return reply.code(422).send({ message: error.message });
+      throw error;
+    }
+  }
+
+  @Post('/app/calendario/actividades/eliminar')
+  async removeCalendarActivity(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || user.rol === 'CLIENTE' || !form || !checkToken(request, form.csrf)) {
+      return reply.code(403).send({ message: 'No tienes permiso para eliminar esta actividad.' });
+    }
+    const id = typeof form.id === 'string' ? positiveInt(form.id) : undefined;
+    if (!id) return reply.code(400).send({ message: 'Actividad no válida.' });
+    const deleted = await this.store.deleteActivity(user, id, request.ip);
+    if (!deleted) return reply.code(404).send({ message: 'La actividad ya no está disponible.' });
+    if (!request.headers.accept?.includes('application/json')) {
+      const back = typeof request.headers.referer === 'string' && request.headers.referer.includes('/app/calendario/actividades')
+        ? '/app/calendario/actividades?toast=actividad_eliminada'
+        : '/app/calendario?toast=actividad_eliminada';
+      return reply.redirect(back, HttpStatus.SEE_OTHER);
+    }
+    return reply.code(200).send({ id, deleted: true });
   }
 
   @Get('/app/cuentas/estado')
