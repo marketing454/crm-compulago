@@ -110,7 +110,13 @@ export class PortalStore implements OnApplicationShutdown {
     const [optionalClosing] = await this.query(
       "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='fecha_cierre' AND IS_NULLABLE='YES'",
     );
-    if (!optionalClosing) throw new Error('Aplica cierre-opcional-oportunidades.sql para permitir oportunidades sin fecha de cierre.');
+    if (!optionalClosing) {
+      try {
+        await this.query('ALTER TABLE oportunidades MODIFY COLUMN fecha_cierre DATE NULL');
+      } catch {
+        throw new Error('Aplica cierre-opcional-oportunidades.sql para permitir oportunidades sin fecha de cierre.');
+      }
+    }
     await this.query('SELECT perfil,secciones_ocultas FROM crm_perfil_visibilidad LIMIT 0');
     await this.query('SELECT destinatario_id,monto,venta_total_erp FROM crm_metas_comerciales LIMIT 0');
     await this.query('SELECT u.asignada_por_equipo,o.asignada_por_equipo FROM usuarios u JOIN oportunidades o LIMIT 0');

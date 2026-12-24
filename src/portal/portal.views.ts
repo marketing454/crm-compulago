@@ -1418,7 +1418,7 @@ export function customerPage(
     ? `<article class="card"><div class="row"><h2>Oportunidades</h2>${canListOpportunities ? `<a href="/portal/oportunidades?cliente=${c.id}">Ver todas ${icon('ArrowRight')}</a>` : ''}</div>${table(
         ['Cierre', 'Líneas de solución', 'Asesor', 'Estado'],
         opportunities.map((o) => [
-          e(o.fecha_cierre),
+          e(o.fecha_cierre || 'Sin fecha'),
           e(o.lineas_solucion),
           e(o.asesor),
           badge(String(o.estado)),
