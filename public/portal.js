@@ -2523,6 +2523,151 @@ if (calendarPage) {
     }
   });
 
+  const activityTypeFields = {
+    REUNION: {
+      titleLabel: 'Asunto de la reunión',
+      titlePlaceholder: 'Ej. Presentación de propuesta técnica',
+      dateLabel: 'Fecha',
+      startLabel: 'Hora inicio',
+      showEndTime: true,
+      showLocation: true,
+      locationLabel: 'Enlace o sala',
+      locationHint: 'Meet, Teams, Zoom o sala',
+      locationPlaceholder: 'https://meet.google.com/... o Sala de juntas',
+      locationType: 'text',
+      notesLabel: 'Agenda y asistentes',
+      notesPlaceholder: 'Temas a tratar, asistentes o enlace de presentación…',
+      resultLabel: 'Acuerdos de la reunión',
+      resultPlaceholder: '¿Qué se aprobó y cuáles son los compromisos?',
+      submitLabel: 'Agendar reunión',
+    },
+    LLAMADA: {
+      titleLabel: 'Motivo de la llamada',
+      titlePlaceholder: 'Ej. Validar presupuesto con compras',
+      dateLabel: 'Fecha',
+      startLabel: 'Hora de llamada',
+      showEndTime: false,
+      showLocation: true,
+      locationLabel: 'Teléfono o canal',
+      locationHint: 'Celular, extensión o WhatsApp',
+      locationPlaceholder: 'Ej. +57 300 123 4567 o WhatsApp',
+      locationType: 'tel',
+      notesLabel: 'Guion o puntos clave',
+      notesPlaceholder: 'Preguntas clave, contacto a llamar o contexto…',
+      resultLabel: 'Resultado de la llamada',
+      resultPlaceholder: '¿Contestó? ¿Qué se acordó o cuándo volver a llamar?',
+      submitLabel: 'Programar llamada',
+    },
+    SEGUIMIENTO: {
+      titleLabel: 'Seguimiento a realizar',
+      titlePlaceholder: 'Ej. Confirmar aprobación de cotización',
+      dateLabel: 'Fecha de seguimiento',
+      startLabel: 'Hora recordatorio',
+      showEndTime: false,
+      showLocation: true,
+      locationLabel: 'Canal de seguimiento',
+      locationHint: 'Correo, WhatsApp o llamada',
+      locationPlaceholder: 'Ej. Correo electrónico, WhatsApp o portal',
+      locationType: 'text',
+      notesLabel: 'Contexto del seguimiento',
+      notesPlaceholder: 'Último avance, cotización enviada o pendiente del cliente…',
+      resultLabel: 'Avance / próximo paso',
+      resultPlaceholder: '¿Qué respondió el cliente y cuál es el siguiente hito?',
+      submitLabel: 'Guardar seguimiento',
+    },
+    VISITA: {
+      titleLabel: 'Motivo de la visita',
+      titlePlaceholder: 'Ej. Levantamiento técnico en sede cliente',
+      dateLabel: 'Fecha de visita',
+      startLabel: 'Hora inicio',
+      showEndTime: true,
+      showLocation: true,
+      locationLabel: 'Dirección o sede',
+      locationHint: 'Dirección, ciudad o punto de encuentro',
+      locationPlaceholder: 'Ej. Cra 15 # 93-47, Oficina 402 · Bogotá',
+      locationType: 'text',
+      notesLabel: 'Objetivo y preparación',
+      notesPlaceholder: 'Persona que recibe, equipos a llevar o requisitos de ingreso…',
+      resultLabel: 'Resumen de la visita',
+      resultPlaceholder: 'Hallazgos en sitio, necesidades detectadas y próximos pasos…',
+      submitLabel: 'Agendar visita',
+    },
+    TAREA: {
+      titleLabel: 'Descripción de la tarea',
+      titlePlaceholder: 'Ej. Enviar cotización formal de servidores',
+      dateLabel: 'Fecha límite',
+      startLabel: 'Hora límite',
+      showEndTime: false,
+      showLocation: false,
+      locationLabel: 'Referencia',
+      locationHint: 'Enlace o documento',
+      locationPlaceholder: 'Ej. Enlace a documento o carpeta',
+      locationType: 'text',
+      notesLabel: 'Detalle o checklist',
+      notesPlaceholder: 'Pasos a ejecutar, entregables o referencias…',
+      resultLabel: 'Entregable / cierre',
+      resultPlaceholder: '¿Qué se entregó o completó?',
+      submitLabel: 'Crear tarea',
+    },
+  };
+
+  function applyActivityTypeFields(tipo) {
+    if (!modalForm) return;
+    const cfg = activityTypeFields[tipo] || activityTypeFields.REUNION;
+    const isEditing = modalForm.elements.id.value !== '0';
+    const titleLabel = modalForm.querySelector('[data-cal-title-label]');
+    const dateLabel = modalForm.querySelector('[data-cal-date-label]');
+    const startLabel = modalForm.querySelector('[data-cal-start-label]');
+    const scheduleGrid = modalForm.querySelector('[data-cal-schedule-grid]');
+    const endTimeField = modalForm.querySelector('[data-cal-end-time-field]');
+    const endTimeInput = modalForm.elements.hora_fin;
+    const locationRow = modalForm.querySelector('[data-cal-owner-location-row]');
+    const locationField = modalForm.querySelector('[data-cal-location-field]');
+    const locationLabel = modalForm.querySelector('[data-cal-location-label]');
+    const locationHint = modalForm.querySelector('[data-cal-location-hint]');
+    const locationInput = modalForm.elements.ubicacion;
+    const notesLabel = modalForm.querySelector('[data-cal-notes-label]');
+    const resultLabel = modalForm.querySelector('[data-cal-result-label]');
+
+    if (titleLabel) titleLabel.textContent = cfg.titleLabel;
+    if (modalForm.elements.titulo) modalForm.elements.titulo.placeholder = cfg.titlePlaceholder;
+    if (dateLabel) dateLabel.textContent = cfg.dateLabel;
+    if (startLabel) startLabel.textContent = cfg.startLabel;
+
+    if (endTimeField && endTimeInput) {
+      endTimeField.hidden = !cfg.showEndTime;
+      endTimeInput.disabled = !cfg.showEndTime;
+    }
+    if (scheduleGrid) {
+      scheduleGrid.classList.toggle('is-two-cols', !cfg.showEndTime);
+    }
+
+    const keepLocation = cfg.showLocation || Boolean(isEditing && locationInput?.value?.trim());
+    if (locationField && locationInput) {
+      locationField.hidden = !keepLocation;
+      locationInput.disabled = !keepLocation;
+      locationInput.type = cfg.locationType;
+      locationInput.placeholder = cfg.locationPlaceholder;
+    }
+    if (locationLabel) locationLabel.textContent = cfg.locationLabel;
+    if (locationHint) locationHint.textContent = cfg.locationHint;
+    if (locationRow) {
+      locationRow.classList.toggle('is-single-col', !keepLocation);
+    }
+
+    if (notesLabel) notesLabel.textContent = cfg.notesLabel;
+    if (modalForm.elements.notas) modalForm.elements.notas.placeholder = cfg.notesPlaceholder;
+    if (resultLabel) resultLabel.textContent = cfg.resultLabel;
+    if (modalForm.elements.resultado) modalForm.elements.resultado.placeholder = cfg.resultPlaceholder;
+    if (modalSubmit) modalSubmit.textContent = isEditing ? 'Guardar cambios' : cfg.submitLabel;
+  }
+
+  for (const radio of modalForm?.querySelectorAll('input[name="tipo"]') ?? []) {
+    radio.addEventListener('change', () => {
+      if (radio.checked) applyActivityTypeFields(radio.value);
+    });
+  }
+
   function openActivityModal(opts = {}) {
     if (!modal || !modalForm) return;
     const editing = opts.activity || null;
@@ -2530,7 +2675,6 @@ if (calendarPage) {
     modalError.hidden = true;
     modalForm.elements.id.value = editing ? String(editing.id) : '0';
     modalTitle.textContent = editing ? 'Editar actividad' : 'Nueva actividad';
-    modalSubmit.textContent = editing ? 'Guardar cambios' : 'Guardar actividad';
 
     const tipo = editing?.tipo || opts.tipo || 'REUNION';
     const radio = modalForm.querySelector(`input[name="tipo"][value="${CSS.escape(tipo)}"]`);
@@ -2552,6 +2696,7 @@ if (calendarPage) {
       accountSelect.value = editing?.cuenta_id ? String(editing.cuenta_id) : (opts.cuenta ? String(opts.cuenta) : '');
     }
     syncOpportunityChoices(editing?.oportunidad_id ? String(editing.oportunidad_id) : (opts.oportunidad ? String(opts.oportunidad) : ''));
+    applyActivityTypeFields(tipo);
 
     if (resultWrap) {
       resultWrap.hidden = !editing && modalForm.elements.estado.value !== 'COMPLETADA';

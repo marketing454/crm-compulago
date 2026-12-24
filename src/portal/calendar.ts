@@ -10,6 +10,14 @@ export const activityTypes = {
 
 export type ActivityType = keyof typeof activityTypes;
 
+export const activityLocationLabels: Record<ActivityType, string> = {
+  REUNION: 'Enlace o sala',
+  LLAMADA: 'Teléfono o canal',
+  SEGUIMIENTO: 'Canal de seguimiento',
+  VISITA: 'Dirección o sede',
+  TAREA: 'Referencia',
+};
+
 export const activityPriorities = {
   ALTA: { label: 'Alta', tone: 'rose' },
   MEDIA: { label: 'Media', tone: 'amber' },

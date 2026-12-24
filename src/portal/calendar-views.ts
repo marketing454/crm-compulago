@@ -3,6 +3,7 @@ import { canSeeAccounts, canSeeOpportunities, canVisitModulePath } from './modul
 import {
   type CalendarActivity,
   type ForecastMilestone,
+  activityLocationLabels,
   activityPriorities,
   activityStatuses,
   activityTypes,
@@ -105,18 +106,18 @@ export function activityModal(
           `).join('')}
         </div>
 
-        <label class="cal-full"><span>Título <span class="required-indicator" aria-hidden="true">*</span></span>
-          <input name="titulo" required maxlength="180" placeholder="Ej. Reunión de presentación de propuesta" autofocus>
+        <label class="cal-full" data-cal-title-field><span><b data-cal-title-label>Asunto de la reunión</b> <span class="required-indicator" aria-hidden="true">*</span></span>
+          <input name="titulo" required maxlength="180" placeholder="Ej. Presentación de propuesta técnica" autofocus>
         </label>
 
-        <div class="cal-grid-3">
-          <label><span>Fecha <span class="required-indicator" aria-hidden="true">*</span></span>
+        <div class="cal-grid-3 cal-schedule-grid" data-cal-schedule-grid>
+          <label><span><b data-cal-date-label>Fecha</b> <span class="required-indicator" aria-hidden="true">*</span></span>
             <input name="fecha" type="date" required value="${e(defaultDate)}">
           </label>
-          <label><span>Hora inicio <small>Opcional</small></span>
+          <label><span><b data-cal-start-label>Hora inicio</b> <small>Opcional</small></span>
             <input name="hora_inicio" type="time">
           </label>
-          <label><span>Hora fin <small>Opcional</small></span>
+          <label data-cal-end-time-field><span>Hora fin <small>Opcional</small></span>
             <input name="hora_fin" type="time">
           </label>
         </div>
@@ -135,20 +136,21 @@ export function activityModal(
         </div>
 
         ${accountField || oppField ? `<div class="cal-grid-2">${accountField}${oppField}</div>` : ''}
-        ${ownerField ? `<div class="cal-grid-2">${ownerField}<label><span>Ubicación o enlace <small>Meet, Teams o dirección</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label></div>`
-          : `<label class="cal-full"><span>Ubicación o enlace <small>Meet, Teams o dirección</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sede cliente"></label>`}
+        ${ownerField
+          ? `<div class="cal-grid-2 cal-owner-location-row" data-cal-owner-location-row>${ownerField}<label data-cal-location-field><span><b data-cal-location-label>Enlace o sala</b> <small data-cal-location-hint>Meet, Teams, Zoom o sala</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sala de juntas"></label></div>`
+          : `<label class="cal-full" data-cal-location-field><span><b data-cal-location-label>Enlace o sala</b> <small data-cal-location-hint>Meet, Teams, Zoom o sala</small></span><input name="ubicacion" maxlength="255" placeholder="https://meet.google.com/... o Sala de juntas"></label>`}
 
-        <label class="cal-full"><span>Notas <small>Opcional</small></span>
-          <textarea name="notas" rows="3" maxlength="4000" placeholder="Agenda, asistentes o contexto comercial…"></textarea>
+        <label class="cal-full"><span><b data-cal-notes-label>Agenda y asistentes</b> <small>Opcional</small></span>
+          <textarea name="notas" rows="3" maxlength="4000" placeholder="Temas a tratar, asistentes o enlace de presentación…"></textarea>
         </label>
 
-        <label class="cal-full" data-activity-result-wrap hidden><span>Resultado / acuerdos <small>Opcional</small></span>
-          <textarea name="resultado" rows="2" maxlength="4000" placeholder="¿Qué se acordó o cuál es el siguiente paso?"></textarea>
+        <label class="cal-full" data-activity-result-wrap hidden><span><b data-cal-result-label>Acuerdos de la reunión</b> <small>Opcional</small></span>
+          <textarea name="resultado" rows="2" maxlength="4000" placeholder="¿Qué se aprobó y cuáles son los compromisos?"></textarea>
         </label>
       </div>
       <div class="account-create-actions">
         <button class="btn secondary" type="button" data-close-activity-modal>Cancelar</button>
-        <button type="submit" data-activity-submit>Guardar actividad</button>
+        <button type="submit" data-activity-submit>Agendar reunión</button>
       </div>
     </form>
   </dialog>`;
@@ -454,7 +456,7 @@ export function calendarActivitiesPage(
         <div><dt>Responsable</dt><dd>${e(act.responsable_nombre || 'Sin asignar')}</dd></div>
         <div><dt>Cuenta</dt><dd>${act.cuenta_id && canAccounts ? `<a href="/clientes/${act.cuenta_id}">${e(act.cuenta_nombre || 'Ver cuenta')}</a>` : e(act.cuenta_nombre || '—')}</dd></div>
         <div><dt>Oportunidad</dt><dd>${act.oportunidad_id ? (canOppList ? `<a href="/portal/oportunidades?editar=${act.oportunidad_id}">OPT-${act.oportunidad_id}</a>` : `OPT-${act.oportunidad_id}`) : '—'}</dd></div>
-        <div><dt>Ubicación / enlace</dt><dd>${isWebUrl(act.ubicacion) ? `<a href="${e(act.ubicacion)}" target="_blank" rel="noopener noreferrer">${e(act.ubicacion)}</a>` : e(act.ubicacion || '—')}</dd></div>
+        <div><dt>${e(activityLocationLabels[act.tipo] ?? 'Ubicación / enlace')}</dt><dd>${isWebUrl(act.ubicacion) ? `<a href="${e(act.ubicacion)}" target="_blank" rel="noopener noreferrer">${e(act.ubicacion)}</a>` : e(act.ubicacion || '—')}</dd></div>
         <div class="drawer-span"><dt>Notas</dt><dd>${e(act.notas || 'Sin notas registradas.')}</dd></div>
         ${act.resultado ? `<div class="drawer-span"><dt>Resultado / acuerdos</dt><dd>${e(act.resultado)}</dd></div>` : ''}
       </dl>

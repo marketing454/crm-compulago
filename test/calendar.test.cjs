@@ -166,6 +166,10 @@ test('Agenda comercial, Actividades, permisos y atajos en Dashboard funcionan de
   assert.match(activitiesHtml, /\/app\/calendario\/actividades\/7\.ics/);
   assert.match(activitiesHtml, /calendar\.google\.com/);
   assert.match(activitiesHtml, /data-toggle-activity="7"/);
+  assert.match(activitiesHtml, /<dt>Teléfono o canal<\/dt>/);
+  assert.match(agendaHtml, /data-cal-title-label/);
+  assert.match(agendaHtml, /data-cal-end-time-field/);
+  assert.match(agendaHtml, /data-cal-location-field/);
 
   const dashHtml = commercialDashboard(admin, {
     filters: {},
