@@ -1,15 +1,47 @@
-const menu = document.querySelector('#toggle');
 const sidebar = document.querySelector('#menu');
+const workspace = document.querySelector('.workspace');
 const desktop = matchMedia('(min-width:981px)');
 const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+const pjaxCache = new Map();
+const PJAX_TTL = 20000;
+const PJAX_MAX_CACHE = 10;
+const PJAX_EXCLUDED_PREFIXES = ['/login', '/logout', '/registro', '/olvide-clave', '/restablecer-clave', '/contacto', '/reporte-de-cuenta', '/public/', '/assets/', '/api/'];
+let pjaxPrefetchAbort = null;
+let pjaxNavAbort = null;
+let pjaxCloseMobileSidebar = () => {};
+let pjaxCloseFinder = () => {};
+let pjaxLastPathSearch = location.pathname + location.search;
 
-if (sidebar) {
+function invalidatePjaxCache() {
+  pjaxCache.clear();
+  if (pjaxPrefetchAbort) {
+    pjaxPrefetchAbort.abort();
+    pjaxPrefetchAbort = null;
+  }
+}
+
+function isPjaxUrl(urlObj) {
+  if (!urlObj || urlObj.origin !== location.origin) return false;
+  const p = urlObj.pathname;
+  if (PJAX_EXCLUDED_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/') || (prefix.endsWith('/') && p.startsWith(prefix)))) {
+    return false;
+  }
+  if (p.endsWith('.ics') || p.includes('/exportar')) return false;
+  return true;
+}
+
+function navigateOrAssign(url, options = {}) {
+  if (typeof window.CrmNavigate === 'function') {
+    void window.CrmNavigate(url, options);
+  } else {
+    location.assign(url);
+  }
+}
+
+if (sidebar && workspace) {
   const fold = document.querySelector('#fold');
-  const unfold = document.querySelector('#unfold');
-  const workspace = document.querySelector('.workspace');
   const finder = document.querySelector('#finder');
   const term = finder.querySelector('input');
-  const launch = document.querySelector('#launch');
   const results = finder.querySelector('.results');
   const choices = [...results.querySelectorAll('a')];
   const normalize = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
@@ -25,7 +57,9 @@ if (sidebar) {
     filterLinks();
     term.focus();
   }
-  launch.addEventListener('click', searchModules);
+  pjaxCloseFinder = () => {
+    if (finder.open) finder.close();
+  };
   term.addEventListener('input', filterLinks);
   finder.querySelector('button').addEventListener('click', () => finder.close());
   finder.addEventListener('click', (event) => {
@@ -76,8 +110,9 @@ if (sidebar) {
     document.body.classList.toggle('compact', desktop.matches && value);
   }
   function setOpen(value, returnFocus = true) {
+    const toggleBtn = workspace.querySelector('#toggle');
     document.body.classList.toggle('open', value);
-    menu.setAttribute('aria-expanded', String(value));
+    toggleBtn?.setAttribute('aria-expanded', String(value));
     workspace.inert = value;
     sidebar.inert = !desktop.matches && !value;
     if (value) {
@@ -87,9 +122,12 @@ if (sidebar) {
         }
       });
     } else if (returnFocus) {
-      menu.focus();
+      toggleBtn?.focus();
     }
   }
+  pjaxCloseMobileSidebar = () => {
+    if (document.body.classList.contains('open')) setOpen(false, false);
+  };
   function syncLayout() {
     setOpen(false, false);
     setCompact(localStorage.getItem('plp-compact') === '1');
@@ -102,7 +140,7 @@ if (sidebar) {
     const value = !document.body.classList.contains('compact');
     localStorage.setItem('plp-compact', value ? '1' : '0');
     setCompact(value);
-    (value ? unfold : fold)?.focus();
+    (value ? workspace.querySelector('#unfold') : fold)?.focus();
     if (!reduced.matches && event.detail) {
       const dx = start - workspace.getBoundingClientRect().left;
       workspace.animate([{ transform: 'translateX(' + dx + 'px)' }, { transform: 'translateX(0)' }], {
@@ -115,8 +153,15 @@ if (sidebar) {
     if (desktop.matches) togglePanel(event);
     else setOpen(false);
   });
-  unfold?.addEventListener('click', togglePanel);
-  menu.addEventListener('click', () => setOpen(true));
+  workspace.addEventListener('click', (event) => {
+    if (event.target.closest('#unfold')) {
+      togglePanel(event);
+    } else if (event.target.closest('#toggle')) {
+      setOpen(true);
+    } else if (event.target.closest('#launch')) {
+      searchModules();
+    }
+  });
   document.querySelector('.shade').addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.body.classList.contains('open')) setOpen(false);
@@ -133,67 +178,22 @@ if (sidebar) {
     syncLayout();
   });
 }
-const pipelineScroll = document.querySelector('[data-account-pipeline]');
-if (pipelineScroll) {
-  const controls = pipelineScroll.closest('.account-pipeline-page').querySelector('.pipeline-scroll-controls');
-  const arrows = controls.querySelectorAll('[data-pipeline-scroll]');
-  let pan;
 
-  function updateScrollability() {
-    const max = pipelineScroll.scrollWidth - pipelineScroll.clientWidth;
-    const scrollable = max > 1;
-    pipelineScroll.classList.toggle('is-scrollable', scrollable);
-    controls.hidden = !scrollable;
-    arrows[0].disabled = pipelineScroll.scrollLeft <= 1;
-    arrows[1].disabled = pipelineScroll.scrollLeft >= max - 1;
+let pageAbort = null;
+let pageCleanups = [];
+
+function teardownPage() {
+  if (pageAbort) {
+    pageAbort.abort();
+    pageAbort = null;
   }
-  const resize = new ResizeObserver(updateScrollability);
-  resize.observe(pipelineScroll);
-  for (const stage of pipelineScroll.querySelectorAll('[data-account-stage]')) resize.observe(stage);
-  pipelineScroll.addEventListener('scroll', updateScrollability, { passive: true });
-  for (const button of arrows) button.addEventListener('click', () => {
-    const stage = pipelineScroll.querySelector('[data-account-stage]:not([hidden])');
-    const gap = parseFloat(getComputedStyle(pipelineScroll).columnGap) || 0;
-    const step = stage ? stage.getBoundingClientRect().width + gap : pipelineScroll.clientWidth;
-    pipelineScroll.scrollBy({ left: step * Number(button.dataset.pipelineScroll), behavior: reduced.matches ? 'auto' : 'smooth' });
-  });
-  updateScrollability();
-
-  pipelineScroll.addEventListener('pointerdown', (event) => {
-    if (pan || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return;
-    if (!pipelineScroll.classList.contains('is-scrollable') ||
-        event.target.closest('[data-account-card],a,button,input,select,textarea,label,summary,.px-panel')) return;
-    const bounds = pipelineScroll.getBoundingClientRect();
-    if (event.clientY >= bounds.top + pipelineScroll.clientTop + pipelineScroll.clientHeight) return;
-
-    pan = { pointer: event.pointerId, x: event.clientX, left: pipelineScroll.scrollLeft };
-    pipelineScroll.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  });
-
-  pipelineScroll.addEventListener('pointermove', (event) => {
-    if (pan?.pointer !== event.pointerId) return;
-    const distance = event.clientX - pan.x;
-    if (Math.abs(distance) < 5 && !pipelineScroll.classList.contains('is-panning')) return;
-    pipelineScroll.classList.add('is-panning');
-    pipelineScroll.scrollLeft = pan.left - distance;
-  });
-
-  function endPipelinePan(event) {
-    if (!pan || (event?.pointerId !== undefined && pan.pointer !== event.pointerId)) return;
-    const { pointer } = pan;
-    pan = undefined;
-    pipelineScroll.classList.remove('is-panning');
-    if (pipelineScroll.hasPointerCapture(pointer)) pipelineScroll.releasePointerCapture(pointer);
+  for (const fn of pageCleanups) {
+    try { fn(); } catch {}
   }
-
-  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    pipelineScroll.addEventListener(event, endPipelinePan);
-  }
-  window.addEventListener('blur', endPipelinePan);
+  pageCleanups = [];
 }
 
-function connectPipelineFilters(board) {
+function connectPipelineFilters(board, signal) {
   const page = board.closest('.account-pipeline-page');
   const search = page.querySelector('[data-pipeline-search]');
   const stageFilter = page.querySelector('[data-pipeline-stage]');
@@ -299,7 +299,7 @@ function connectPipelineFilters(board) {
     for (const popover of popovers) {
       if (popover.open && !popover.contains(event.target)) popover.open = false;
     }
-  });
+  }, { signal });
   page.addEventListener('keydown', (event) => {
     const popover = event.target.closest('details[open][data-pipeline-popover]');
     if (event.key !== 'Escape' || !popover) return;
@@ -310,7 +310,69 @@ function connectPipelineFilters(board) {
   return refresh;
 }
 
-const refreshPipeline = pipelineScroll ? connectPipelineFilters(pipelineScroll) : null;
+function mountPipelineBoard(signal, onCleanup) {
+const pipelineScroll = document.querySelector('[data-account-pipeline]');
+if (pipelineScroll) {
+  const controls = pipelineScroll.closest('.account-pipeline-page').querySelector('.pipeline-scroll-controls');
+  const arrows = controls.querySelectorAll('[data-pipeline-scroll]');
+  let pan;
+
+  function updateScrollability() {
+    const max = pipelineScroll.scrollWidth - pipelineScroll.clientWidth;
+    const scrollable = max > 1;
+    pipelineScroll.classList.toggle('is-scrollable', scrollable);
+    controls.hidden = !scrollable;
+    arrows[0].disabled = pipelineScroll.scrollLeft <= 1;
+    arrows[1].disabled = pipelineScroll.scrollLeft >= max - 1;
+  }
+  const resize = new ResizeObserver(updateScrollability);
+  resize.observe(pipelineScroll);
+  for (const stage of pipelineScroll.querySelectorAll('[data-account-stage]')) resize.observe(stage);
+  onCleanup(() => resize.disconnect());
+  pipelineScroll.addEventListener('scroll', updateScrollability, { passive: true });
+  for (const button of arrows) button.addEventListener('click', () => {
+    const stage = pipelineScroll.querySelector('[data-account-stage]:not([hidden])');
+    const gap = parseFloat(getComputedStyle(pipelineScroll).columnGap) || 0;
+    const step = stage ? stage.getBoundingClientRect().width + gap : pipelineScroll.clientWidth;
+    pipelineScroll.scrollBy({ left: step * Number(button.dataset.pipelineScroll), behavior: reduced.matches ? 'auto' : 'smooth' });
+  });
+  updateScrollability();
+
+  pipelineScroll.addEventListener('pointerdown', (event) => {
+    if (pan || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return;
+    if (!pipelineScroll.classList.contains('is-scrollable') ||
+        event.target.closest('[data-account-card],a,button,input,select,textarea,label,summary,.px-panel')) return;
+    const bounds = pipelineScroll.getBoundingClientRect();
+    if (event.clientY >= bounds.top + pipelineScroll.clientTop + pipelineScroll.clientHeight) return;
+
+    pan = { pointer: event.pointerId, x: event.clientX, left: pipelineScroll.scrollLeft };
+    pipelineScroll.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+
+  pipelineScroll.addEventListener('pointermove', (event) => {
+    if (pan?.pointer !== event.pointerId) return;
+    const distance = event.clientX - pan.x;
+    if (Math.abs(distance) < 5 && !pipelineScroll.classList.contains('is-panning')) return;
+    pipelineScroll.classList.add('is-panning');
+    pipelineScroll.scrollLeft = pan.left - distance;
+  });
+
+  function endPipelinePan(event) {
+    if (!pan || (event?.pointerId !== undefined && pan.pointer !== event.pointerId)) return;
+    const { pointer } = pan;
+    pan = undefined;
+    pipelineScroll.classList.remove('is-panning');
+    if (pipelineScroll.hasPointerCapture(pointer)) pipelineScroll.releasePointerCapture(pointer);
+  }
+
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pipelineScroll.addEventListener(event, endPipelinePan);
+  }
+  window.addEventListener('blur', endPipelinePan, { signal });
+}
+
+const refreshPipeline = pipelineScroll ? connectPipelineFilters(pipelineScroll, signal) : null;
 const opportunityDialog = document.querySelector('#quick-opportunity');
 const openPipelineOpportunity = pipelineScroll && opportunityDialog
   ? connectPipelineOpportunity(pipelineScroll, opportunityDialog) : undefined;
@@ -590,6 +652,7 @@ if (editableBoard) {
         }
       }
       updateMoveForm();
+      invalidatePjaxCache();
       if (isRevert) {
         announce((forecast ? 'Oportunidad' : 'Cuenta') + ' revertida a ' + toLabel + '.');
         window.CrmToast?.show({
@@ -777,21 +840,51 @@ if (editableBoard) {
   }
   editableBoard.addEventListener('pointercancel', cancelDrag);
   editableBoard.addEventListener('lostpointercapture', cancelDrag);
-  window.addEventListener('blur', () => finishDrag(false));
+  window.addEventListener('blur', () => finishDrag(false), { signal });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && drag) finishDrag(false);
-  });
+  }, { signal });
+  onCleanup(() => finishDrag(false));
+}
+const pipelineEditor = document.querySelector('#quick-account-edit');
+if (editableBoard && pipelineEditor) connectPipelineEditor(editableBoard, pipelineEditor, refreshPipeline);
+if (pipelineScroll) {
+  const tooltip = document.createElement('span');
+  tooltip.className = 'pipeline-tooltip';
+  tooltip.setAttribute('aria-hidden', 'true');
+  tooltip.hidden = true;
+  document.body.append(tooltip);
+  const hide = () => { tooltip.hidden = true; };
+  onCleanup(() => tooltip.remove());
+
+  const tipScope = pipelineScroll.closest('.account-pipeline-page') || pipelineScroll;
+  for (const action of tipScope.querySelectorAll('[data-pipeline-tip]')) {
+    const show = () => {
+      const rect = action.getBoundingClientRect();
+      tooltip.textContent = action.dataset.pipelineTip;
+      tooltip.hidden = false;
+      const margin = 6;
+      const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+      tooltip.style.left = Math.max(margin, Math.min(left, document.documentElement.clientWidth - tooltip.offsetWidth - margin)) + 'px';
+      tooltip.style.top = (rect.top > tooltip.offsetHeight + margin ? rect.top - tooltip.offsetHeight - margin : rect.bottom + margin) + 'px';
+    };
+    action.addEventListener('pointerenter', (event) => { if (event.pointerType !== 'touch') show(); });
+    action.addEventListener('pointerleave', hide);
+    action.addEventListener('focus', () => { if (action.matches(':focus-visible')) show(); });
+    action.addEventListener('blur', hide);
+    action.addEventListener('click', hide);
+    action.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); });
+  }
+  document.addEventListener('scroll', hide, { capture: true, passive: true, signal });
+  window.addEventListener('resize', hide, { signal });
+}
+return { editableBoard, refreshPipeline };
 }
 function splitAccountDocumentInput(taxId, digit) {
   const pasted = /^([\d. ]+)[-‐‑‒–—](\d)$/.exec(taxId.value.trim());
   if (!pasted) return;
   taxId.value = pasted[1].replace(/[. ]/g, '');
   digit.value = pasted[2];
-}
-
-for (const taxId of document.querySelectorAll('.account-document-row-edit input[name="tax_id"]')) {
-  const digit = taxId.form.elements.tax_id_dv;
-  taxId.addEventListener('input', () => splitAccountDocumentInput(taxId, digit));
 }
 
 function connectAccountDocument(documentLookup, selectExistingAccount) {
@@ -892,7 +985,7 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
   });
 }
 
-function connectPipelineEditor(board, dialog) {
+function connectPipelineEditor(board, dialog, refreshPipeline) {
   const form = dialog.querySelector('form');
   const body = form.querySelector('.quick-account-body');
   const status = form.querySelector('[data-quick-edit-status]');
@@ -1012,7 +1105,8 @@ function connectPipelineEditor(board, dialog) {
       const stage = [...board.querySelectorAll('[data-account-stage]')].find((column) => column.dataset.accountStage === account.status);
       if (stage && !stage.contains(card)) stage.querySelector('[data-stage-cards]').prepend(card);
       card.querySelector('[data-account-move]').elements.origen.value = account.status;
-      refreshPipeline();
+      refreshPipeline?.();
+      invalidatePjaxCache();
       dialog.close();
       const feedback = document.querySelector('[data-pipeline-feedback]');
       feedback.classList.remove('is-error');
@@ -1035,9 +1129,6 @@ function connectPipelineEditor(board, dialog) {
     }
   });
 }
-
-const pipelineEditor = document.querySelector('#quick-account-edit');
-if (editableBoard && pipelineEditor) connectPipelineEditor(editableBoard, pipelineEditor);
 
 function connectPipelineOpportunity(board, dialog) {
   const form = dialog.querySelector('form');
@@ -1118,6 +1209,7 @@ function connectPipelineOpportunity(board, dialog) {
         ? (move ? 'Cuenta movida a Forecast y oportunidad enviada a B2B Store.' : 'Oportunidad enviada a B2B Store para asignación.')
         : (move ? 'Oportunidad creada y cuenta movida a Forecast.' : 'Oportunidad creada.');
       move?.onCreated();
+      invalidatePjaxCache();
       feedback.classList.remove('is-error');
       feedback.textContent = message;
       dialog.close();
@@ -1131,7 +1223,7 @@ function connectPipelineOpportunity(board, dialog) {
               label: result.pendingAssignment ? 'Ver B2B Store'
                 : path === '/app/oportunidades/forecast' ? 'Ver embudo' : 'Ver oportunidad',
               variant: 'outline',
-              onClick: () => location.assign(path),
+              onClick: () => navigateOrAssign(path, { bypassCache: true }),
             }
           : undefined,
       });
@@ -1149,37 +1241,7 @@ function connectPipelineOpportunity(board, dialog) {
   return open;
 }
 
-if (pipelineScroll) {
-  const tooltip = document.createElement('span');
-  tooltip.className = 'pipeline-tooltip';
-  tooltip.setAttribute('aria-hidden', 'true');
-  tooltip.hidden = true;
-  document.body.append(tooltip);
-  const hide = () => { tooltip.hidden = true; };
-
-  const tipScope = pipelineScroll.closest('.account-pipeline-page') || pipelineScroll;
-  for (const action of tipScope.querySelectorAll('[data-pipeline-tip]')) {
-    const show = () => {
-      const rect = action.getBoundingClientRect();
-      tooltip.textContent = action.dataset.pipelineTip;
-      tooltip.hidden = false;
-      const margin = 6;
-      const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
-      tooltip.style.left = Math.max(margin, Math.min(left, document.documentElement.clientWidth - tooltip.offsetWidth - margin)) + 'px';
-      tooltip.style.top = (rect.top > tooltip.offsetHeight + margin ? rect.top - tooltip.offsetHeight - margin : rect.bottom + margin) + 'px';
-    };
-    action.addEventListener('pointerenter', (event) => { if (event.pointerType !== 'touch') show(); });
-    action.addEventListener('pointerleave', hide);
-    action.addEventListener('focus', () => { if (action.matches(':focus-visible')) show(); });
-    action.addEventListener('blur', hide);
-    action.addEventListener('click', hide);
-    action.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); });
-  }
-  document.addEventListener('scroll', hide, { capture: true, passive: true });
-  window.addEventListener('resize', hide);
-}
-
-function connectOpportunityAccount(picker) {
+function connectOpportunityAccount(picker, signal) {
   const select = picker.querySelector('select[name="cliente_id"]');
   const ui = picker.querySelector('[data-account-picker-ui]');
   const search = ui.querySelector('[role="combobox"]');
@@ -1328,7 +1390,7 @@ function connectOpportunityAccount(picker) {
   });
   document.addEventListener('pointerdown', (event) => {
     if (!picker.contains(event.target)) closeMenu();
-  });
+  }, { signal });
 
   const dialog = document.querySelector('#quick-account');
   const open = picker.querySelector('[data-open-quick-account]');
@@ -1429,10 +1491,15 @@ function connectQuickAccount(dialog, open, { prepare, onCreated, onSelectExistin
   });
 }
 
+function mountFormsAndCharts(signal, onCleanup) {
+for (const taxId of document.querySelectorAll('.account-document-row-edit input[name="tax_id"]')) {
+  const digit = taxId.form.elements.tax_id_dv;
+  taxId.addEventListener('input', () => splitAccountDocumentInput(taxId, digit));
+}
 const standardAccountDocument = document.querySelector('main > form [data-account-document]');
 if (standardAccountDocument) connectAccountDocument(standardAccountDocument);
 const opportunityAccount = document.querySelector('[data-opportunity-account]');
-if (opportunityAccount) connectOpportunityAccount(opportunityAccount);
+if (opportunityAccount) connectOpportunityAccount(opportunityAccount, signal);
 const forecastOpportunityDialogEl = document.querySelector('#forecast-opportunity-dialog');
 const openForecastOpportunityBtn = document.querySelector('[data-open-forecast-opportunity]');
 if (forecastOpportunityDialogEl && openForecastOpportunityBtn) {
@@ -1498,9 +1565,10 @@ if (forecastOpportunityDialogEl && openForecastOpportunityBtn) {
         return;
       }
       forecastOpportunityDialogEl.close();
+      invalidatePjaxCache();
       if (result.pendingAssignment) {
         if (result.path) {
-          location.assign(result.path + '?toast=b2b_pendiente');
+          navigateOrAssign(result.path + '?toast=b2b_pendiente', { bypassCache: true });
         } else {
           window.CrmToast?.show({
             title: 'Enviada a B2B Store',
@@ -1513,7 +1581,7 @@ if (forecastOpportunityDialogEl && openForecastOpportunityBtn) {
       }
       const nextUrl = new URL(location.href);
       nextUrl.searchParams.set('toast', 'creado');
-      location.assign(nextUrl.pathname + nextUrl.search);
+      navigateOrAssign(nextUrl.pathname + nextUrl.search, { replace: true, bypassCache: true });
     } catch {
       error.textContent = fallback;
       error.hidden = false;
@@ -1531,7 +1599,10 @@ const pipelineCreateAccount = document.querySelector('.pipeline-tools [data-open
 const quickAccountDialog = document.querySelector('#quick-account');
 if (pipelineCreateAccount && quickAccountDialog) {
   connectQuickAccount(quickAccountDialog, pipelineCreateAccount, {
-    onCreated: () => location.assign('/app/cuentas/estado?toast=cuenta_creada'),
+    onCreated: () => {
+      invalidatePjaxCache();
+      navigateOrAssign('/app/cuentas/estado?toast=cuenta_creada', { bypassCache: true });
+    },
   });
 }
 for (const input of document.querySelectorAll('[data-cop-amount]')) {
@@ -1583,15 +1654,16 @@ document.querySelector('main .table-search [type=search]')?.addEventListener('in
 });
 const canvases = [...document.querySelectorAll('canvas[data-chart-kind="donut"]')];
 if (canvases.length) {
-  const script = document.createElement('script');
-  script.src = '/assets/chart.js';
-  script.onload = () => {
-    Chart.defaults.font.family = 'DM Sans, sans-serif';
+  const renderDonuts = () => {
+    if (signal.aborted || typeof window.Chart !== 'function') return;
+    window.Chart.defaults.font.family = 'DM Sans, sans-serif';
     const anim = matchMedia('(prefers-reduced-motion: reduce)').matches
       ? false
       : { duration: 280, easing: 'easeOutQuart' };
+    const instances = [];
     for (const canvas of canvases) {
-      new Chart(canvas, {
+      if (!canvas.isConnected) continue;
+      instances.push(new window.Chart(canvas, {
         type: 'doughnut',
         data: {
           labels: JSON.parse(canvas.dataset.labels),
@@ -1624,10 +1696,24 @@ if (canvases.length) {
             tooltip: { backgroundColor: '#082f30', padding: 11, cornerRadius: 9 },
           },
         },
-      });
+      }));
     }
+    onCleanup(() => {
+      for (const chart of instances) chart.destroy();
+    });
   };
-  document.head.append(script);
+  if (typeof window.Chart === 'function') {
+    renderDonuts();
+  } else {
+    let script = document.querySelector('script[src="/assets/chart.js"]');
+    if (!script) {
+      script = document.createElement('script');
+      script.src = '/assets/chart.js';
+      document.head.append(script);
+    }
+    script.addEventListener('load', renderDonuts, { once: true, signal });
+  }
+}
 }
 const detailDrawer = document.querySelector('#detail-drawer');
 if (detailDrawer) {
@@ -1747,6 +1833,7 @@ if (confirmModal) {
   });
 }
 
+function mountPipelineHistory(editableBoard, refreshPipeline) {
 const pipelineHistoryDialogEl = document.querySelector('#pipeline-history-dialog');
 const openPipelineHistoryBtn = document.querySelector('[data-open-pipeline-history]');
 if (pipelineHistoryDialogEl && openPipelineHistoryBtn) {
@@ -1829,6 +1916,7 @@ if (pipelineHistoryDialogEl && openPipelineHistoryBtn) {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || 'No se pudo revertir el movimiento.');
       applyBoardMove(item.recordId, item.revertTarget);
+      invalidatePjaxCache();
       window.CrmToast?.show({
         title: 'Movimiento revertido',
         message: `${item.recordCode} · ${item.recordName} volvió a ${item.fromLabel}.`,
@@ -1992,6 +2080,7 @@ if (pipelineHistoryDialogEl && openPipelineHistoryBtn) {
     });
   }
 }
+}
 
 const toastRegion = document.querySelector('#toasts');
 const toastIconPaths = {
@@ -2154,13 +2243,8 @@ window.showToast = (text, tone = 'ok', opts = {}) => {
     onDismiss: opts.onDismiss,
   });
 };
-if (toastRegion) {
-  const initialToasts = toastRegion.querySelectorAll('.toast');
-  if (initialToasts.length) {
-    promoteToastLayer();
-    initialToasts.forEach((el) => wireToast(el, 4800));
-  }
-  const url = new URL(location.href);
+function cleanToastQueryParams(rawUrl = location.href) {
+  const url = new URL(rawUrl, location.origin);
   let dirty = false;
   for (const param of ['toast', 'guardado', 'ayuda']) {
     if (url.searchParams.has(param)) {
@@ -2168,8 +2252,26 @@ if (toastRegion) {
       dirty = true;
     }
   }
-  if (dirty) history.replaceState(null, '', url.pathname + (url.search ? url.search : '') + url.hash);
+  return { url, dirty };
 }
+if (toastRegion) {
+  const initialToasts = toastRegion.querySelectorAll('.toast');
+  if (initialToasts.length) {
+    promoteToastLayer();
+    initialToasts.forEach((el) => wireToast(el, 4800));
+  }
+  const { url, dirty } = cleanToastQueryParams();
+  if (dirty) history.replaceState(history.state, '', url.pathname + (url.search ? url.search : '') + url.hash);
+}
+function openAlerts() {
+  if (location.hash === '#avisos') {
+    const panel = document.querySelector('#avisos');
+    if (panel) panel.open = true;
+  }
+}
+window.addEventListener('hashchange', openAlerts);
+
+function mountPortalWidgets(signal, onCleanup) {
 const replyForm = document.querySelector('#reply');
 const statusField = replyForm?.querySelector('[name=estado]');
 if (statusField) {
@@ -2188,14 +2290,7 @@ document.querySelector('#quick')?.addEventListener('change', (event) => {
   message.focus();
   window.showToast?.('Respuesta rápida insertada.', 'info');
 });
-function openAlerts() {
-  if (location.hash === '#avisos') {
-    const panel = document.querySelector('#avisos');
-    if (panel) panel.open = true;
-  }
-}
 openAlerts();
-window.addEventListener('hashchange', openAlerts);
 // Progressive enhancement: the commercial dashboard remains usable without JavaScript.
 const commercialDashboard = document.querySelector('[data-commercial-board]');
 if (commercialDashboard) {
@@ -2256,6 +2351,7 @@ if (commercialDashboard) {
       const section = document.getElementById(link.hash.slice(1));
       if (section) sectionObserver.observe(section);
     }
+    onCleanup(() => sectionObserver.disconnect());
   }
 
   const priorityControls = commercialDashboard.querySelector('[data-commercial-priority-controls]');
@@ -2281,13 +2377,13 @@ const filterDisclosure = document.querySelector('.accounts-filter, .co-filter-dr
 if (filterDisclosure) {
   document.addEventListener('click', (event) => {
     if (filterDisclosure.open && !filterDisclosure.contains(event.target)) filterDisclosure.open = false;
-  });
+  }, { signal });
   document.addEventListener('keydown', (event) => {
     if (!event.defaultPrevented && event.key === 'Escape' && filterDisclosure.open && filterDisclosure.contains(document.activeElement)) {
       filterDisclosure.open = false;
       filterDisclosure.querySelector('summary').focus();
     }
-  });
+  }, { signal });
 }
 
 const deleteAccountsButton = document.querySelector('[data-accounts-delete]');
@@ -2312,8 +2408,9 @@ if (deleteAccountsButton) {
     }
     updateSelection();
   });
-  window.addEventListener('pageshow', updateSelection);
+  window.addEventListener('pageshow', updateSelection, { signal });
   updateSelection();
+}
 }
 const checkboxMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const checkboxPops = new WeakMap();
@@ -2358,6 +2455,7 @@ document.addEventListener('change', (event) => {
   setTimeout(() => burst.remove(), 500);
 });
 
+function mountCalendarPage(signal) {
 const calendarPage = document.querySelector('[data-calendar-page]');
 if (calendarPage) {
   const payloadEl = document.querySelector('#calendar-day-data');
@@ -2498,6 +2596,7 @@ if (calendarPage) {
         return;
       }
       modal.close();
+      invalidatePjaxCache();
       const nextUrl = new URL(location.href);
       nextUrl.searchParams.delete('nueva');
       nextUrl.searchParams.delete('cuenta');
@@ -2506,7 +2605,7 @@ if (calendarPage) {
         nextUrl.searchParams.set('fecha', modalForm.elements.fecha.value);
       }
       nextUrl.searchParams.set('toast', result.created ? 'actividad_creada' : 'actividad_actualizada');
-      location.assign(nextUrl.pathname + nextUrl.search);
+      navigateOrAssign(nextUrl.pathname + nextUrl.search, { replace: true, bypassCache: true });
     } catch {
       modalError.textContent = 'Error de conexión al guardar la actividad.';
       modalError.hidden = false;
@@ -2548,6 +2647,7 @@ if (calendarPage) {
         }
       }
       renderDayPanel();
+      invalidatePjaxCache();
       window.CrmToast?.show({
         title: nextStatus === 'COMPLETADA' ? 'Actividad completada' : 'Actividad reabierta',
         message: result.titulo || item?.titulo || 'Estado actualizado.',
@@ -2853,7 +2953,7 @@ if (calendarPage) {
     const act = activityById.get(Number(editBtn.dataset.editActivity));
     document.querySelector('#detail-drawer')?.close();
     if (act) openActivityModal({ activity: act });
-  });
+  }, { signal });
 
   for (const sel of calendarPage.querySelectorAll('.cal-inline-filters select')) {
     sel.addEventListener('change', () => sel.form.requestSubmit());
@@ -2865,6 +2965,360 @@ if (calendarPage) {
     openActivityModal(payload.autoOpen);
     const clean = new URL(location.href);
     clean.searchParams.delete('nueva');
-    history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+    history.replaceState(history.state, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
   }
 }
+}
+
+function mountPage() {
+  teardownPage();
+  pageAbort = new AbortController();
+  const { signal } = pageAbort;
+  const onCleanup = (fn) => pageCleanups.push(fn);
+  const { editableBoard, refreshPipeline } = mountPipelineBoard(signal, onCleanup);
+  mountFormsAndCharts(signal, onCleanup);
+  mountPipelineHistory(editableBoard, refreshPipeline);
+  mountPortalWidgets(signal, onCleanup);
+  mountCalendarPage(signal);
+}
+
+if (sidebar && workspace) {
+  const progressBar = document.createElement('div');
+  progressBar.id = 'pjax-progress';
+  progressBar.className = 'pjax-progress';
+  progressBar.setAttribute('aria-hidden', 'true');
+  document.body.append(progressBar);
+  let progressDelay = null;
+  let progressFinish = null;
+
+  function startProgress() {
+    clearTimeout(progressDelay);
+    clearTimeout(progressFinish);
+    progressDelay = setTimeout(() => {
+      progressBar.classList.remove('is-done');
+      progressBar.classList.add('is-active');
+    }, 100);
+  }
+
+  function finishProgress() {
+    clearTimeout(progressDelay);
+    if (!progressBar.classList.contains('is-active')) return;
+    progressBar.classList.add('is-done');
+    progressFinish = setTimeout(() => {
+      progressBar.classList.remove('is-active', 'is-done');
+    }, 240);
+  }
+
+  function ensureStylesheet(href) {
+    const existing = document.head.querySelector(`link[rel="stylesheet"][href="${CSS.escape(href)}"]`);
+    if (existing) {
+      if (existing.sheet) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, 1500);
+        existing.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+        existing.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+    }
+    return new Promise((resolve) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      const timer = setTimeout(resolve, 1500);
+      link.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+      link.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
+      document.head.append(link);
+    });
+  }
+
+  function syncSidebarFrom(newMenu) {
+    const newLinks = new Map();
+    for (const link of newMenu.querySelectorAll('.crm-nav-link[href]')) {
+      newLinks.set(link.getAttribute('href'), link.getAttribute('aria-current') || '');
+    }
+    for (const link of sidebar.querySelectorAll('.crm-nav-link[href]')) {
+      const active = newLinks.get(link.getAttribute('href')) || '';
+      if (active) link.setAttribute('aria-current', active);
+      else link.removeAttribute('aria-current');
+    }
+    for (const toggle of sidebar.querySelectorAll('.crm-nav-toggle[aria-controls]')) {
+      const listId = toggle.getAttribute('aria-controls');
+      const sublist = document.getElementById(listId);
+      const newToggle = newMenu.querySelector(`.crm-nav-toggle[aria-controls="${CSS.escape(listId)}"]`);
+      if (!sublist || !newToggle) continue;
+      const expanded = newToggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', String(expanded));
+      sublist.hidden = !expanded;
+      const row = toggle.closest('.crm-nav-row');
+      const newRow = newToggle.closest('.crm-nav-row');
+      if (row && newRow) {
+        row.classList.toggle('crm-nav-parent', newRow.classList.contains('crm-nav-parent'));
+      }
+    }
+  }
+
+  function surfaceToastsFrom(doc) {
+    const incomingToasts = doc.querySelectorAll('#toasts .toast');
+    if (!incomingToasts.length || !window.CrmToast) return false;
+    for (const el of incomingToasts) {
+      const variant = el.dataset.variant || 'default';
+      const title = el.querySelector('.toast-title')?.textContent?.trim() || undefined;
+      const message = el.querySelector('.toast-message')?.textContent?.trim() || el.textContent?.trim();
+      const highlightTitle = Boolean(el.querySelector('.toast-title.is-highlighted'));
+      if (message) {
+        window.CrmToast.show({ title, message, variant, highlightTitle, duration: 4800 });
+      }
+    }
+    return true;
+  }
+
+  function cacheSet(key, entry) {
+    pjaxCache.delete(key);
+    pjaxCache.set(key, entry);
+    if (pjaxCache.size > PJAX_MAX_CACHE) {
+      const oldest = pjaxCache.keys().next().value;
+      if (oldest) pjaxCache.delete(oldest);
+    }
+  }
+
+  function cacheGet(key) {
+    const entry = pjaxCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.ts > PJAX_TTL) {
+      pjaxCache.delete(key);
+      return null;
+    }
+    return entry;
+  }
+
+  async function fetchDocumentHtml(url, signal) {
+    const response = await fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      signal,
+    });
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('text/html')) {
+      return { fallback: true, finalUrl: response.url || url };
+    }
+    const html = await response.text();
+    return { fallback: false, html, finalUrl: response.url || url, status: response.status };
+  }
+
+  function prefetchUrl(rawUrl) {
+    if (navigator.connection?.saveData) return;
+    let urlObj;
+    try { urlObj = new URL(rawUrl, location.href); } catch { return; }
+    if (!isPjaxUrl(urlObj)) return;
+    const key = urlObj.pathname + urlObj.search;
+    if (key === location.pathname + location.search || cacheGet(key)) return;
+    if (pjaxPrefetchAbort) pjaxPrefetchAbort.abort();
+    const ctrl = new AbortController();
+    pjaxPrefetchAbort = ctrl;
+    fetchDocumentHtml(urlObj.href, ctrl.signal).then((res) => {
+      if (ctrl.signal.aborted || res.fallback || res.status >= 400) return;
+      cacheSet(key, { html: res.html, finalUrl: res.finalUrl, ts: Date.now() });
+    }).catch(() => {});
+  }
+
+  async function navigatePjax(rawUrl, options = {}) {
+    const { push = true, replace = false, bypassCache = false, scrollTop = true } = options;
+    let target;
+    try { target = new URL(rawUrl, location.href); } catch { location.assign(rawUrl); return; }
+    if (!isPjaxUrl(target)) {
+      location.assign(target.href);
+      return;
+    }
+
+    if (pjaxNavAbort) pjaxNavAbort.abort();
+    const ctrl = new AbortController();
+    pjaxNavAbort = ctrl;
+    const cacheKey = target.pathname + target.search;
+    const cached = !bypassCache ? cacheGet(cacheKey) : null;
+
+    workspace.setAttribute('aria-busy', 'true');
+    if (!cached) startProgress();
+
+    try {
+      const result = cached
+        ? { fallback: false, html: cached.html, finalUrl: cached.finalUrl }
+        : await fetchDocumentHtml(target.href, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      if (result.fallback) {
+        location.assign(result.finalUrl || target.href);
+        return;
+      }
+
+      const finalUrlObj = new URL(result.finalUrl || target.href, location.origin);
+      if (!isPjaxUrl(finalUrlObj)) {
+        location.assign(finalUrlObj.href);
+        return;
+      }
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(result.html, 'text/html');
+      const newMenu = doc.querySelector('#menu');
+      const newWorkspace = doc.querySelector('.workspace');
+      const newHeader = newWorkspace?.querySelector('header');
+      const newMain = newWorkspace?.querySelector('main');
+      if (!newMenu || !newWorkspace || !newHeader || !newMain) {
+        location.assign(finalUrlObj.href);
+        return;
+      }
+
+      if (doc.querySelector('link[rel="stylesheet"][href="/public/dashboard.css"]')) {
+        await ensureStylesheet('/public/dashboard.css');
+        if (ctrl.signal.aborted) return;
+      }
+
+      pjaxCloseFinder();
+      pjaxCloseMobileSidebar();
+      if (detailDrawer?.open) detailDrawer.close();
+      if (confirmModal?.open) confirmModal.close();
+
+      teardownPage();
+
+      document.title = doc.title || document.title;
+      workspace.classList.toggle('commercial-page', newWorkspace.classList.contains('commercial-page'));
+
+      const currentHeader = workspace.querySelector('header');
+      if (currentHeader) currentHeader.innerHTML = newHeader.innerHTML;
+      syncSidebarFrom(newMenu);
+
+      const currentMain = workspace.querySelector('main');
+      const importedMain = document.importNode(newMain, true);
+      if (currentMain) {
+        currentMain.replaceWith(importedMain);
+      } else {
+        workspace.append(importedMain);
+      }
+      if (!reduced.matches) {
+        importedMain.classList.add('pjax-enter');
+        importedMain.addEventListener('animationend', () => importedMain.classList.remove('pjax-enter'), { once: true });
+      }
+
+      if (!bypassCache) {
+        cacheSet(finalUrlObj.pathname + finalUrlObj.search, {
+          html: result.html,
+          finalUrl: finalUrlObj.href,
+          ts: Date.now(),
+        });
+      }
+
+      const hadToasts = surfaceToastsFrom(doc);
+      const targetHash = finalUrlObj.hash || target.hash;
+      const { url: cleanedUrl } = cleanToastQueryParams(finalUrlObj.href);
+      const historyUrl = (hadToasts ? cleanedUrl.pathname + cleanedUrl.search : finalUrlObj.pathname + finalUrlObj.search) + targetHash;
+      const currentFull = location.pathname + location.search + location.hash;
+
+      if (push) {
+        if (replace || historyUrl === currentFull) {
+          history.replaceState({ pjax: true }, '', historyUrl);
+        } else {
+          history.pushState({ pjax: true }, '', historyUrl);
+        }
+      } else if (hadToasts && historyUrl !== currentFull) {
+        history.replaceState({ pjax: true }, '', historyUrl);
+      }
+      pjaxLastPathSearch = location.pathname + location.search;
+
+      mountPage();
+
+      if (targetHash && targetHash.length > 1) {
+        const anchorTarget = document.getElementById(decodeURIComponent(targetHash.slice(1)));
+        if (anchorTarget) anchorTarget.scrollIntoView({ behavior: 'auto' });
+        else if (scrollTop) window.scrollTo(0, 0);
+      } else if (scrollTop) {
+        window.scrollTo(0, 0);
+      }
+    } catch (error) {
+      if (error?.name === 'AbortError' || ctrl.signal.aborted) return;
+      location.assign(target.href);
+    } finally {
+      if (pjaxNavAbort === ctrl) {
+        pjaxNavAbort = null;
+        workspace.removeAttribute('aria-busy');
+        finishProgress();
+      }
+    }
+  }
+
+  window.CrmNavigate = navigatePjax;
+  history.replaceState({ ...(history.state || {}), pjax: true }, '', location.href);
+
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target.closest?.('a[href]');
+    if (!anchor) return;
+    if (anchor.hasAttribute('download') || anchor.hasAttribute('data-no-pjax')) return;
+    if (anchor.target && anchor.target !== '_self') return;
+    const rawHref = anchor.getAttribute('href') || '';
+    if (!rawHref || rawHref.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(rawHref)) return;
+    let urlObj;
+    try { urlObj = new URL(anchor.href); } catch { return; }
+    if (!isPjaxUrl(urlObj)) return;
+    if (urlObj.pathname === location.pathname && urlObj.search === location.search && urlObj.hash) {
+      return;
+    }
+    event.preventDefault();
+    void navigatePjax(urlObj.href, {
+      push: true,
+      replace: urlObj.pathname === location.pathname && urlObj.search === location.search,
+      bypassCache: urlObj.pathname === location.pathname && urlObj.search === location.search,
+    });
+  });
+
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const method = (form.getAttribute('method') || 'get').toLowerCase();
+    if (method !== 'get') {
+      invalidatePjaxCache();
+      return;
+    }
+    if (event.defaultPrevented || form.hasAttribute('data-no-pjax')) return;
+    if (form.target && form.target !== '_self') return;
+    let actionUrl;
+    try { actionUrl = new URL(form.getAttribute('action') || location.href, location.href); } catch { return; }
+    if (!isPjaxUrl(actionUrl)) return;
+    const params = new URLSearchParams();
+    const data = event.submitter ? new FormData(form, event.submitter) : new FormData(form);
+    for (const [k, v] of data.entries()) {
+      if (typeof v === 'string') params.append(k, v);
+    }
+    actionUrl.search = params.toString();
+    event.preventDefault();
+    void navigatePjax(actionUrl.href, { push: true, bypassCache: true });
+  });
+
+  let hoverTimer = null;
+  const PREFETCH_SELECTOR = '#menu a[href], .cal-subnav a[href], .cal-tabs a[href], .module-links a[href], .co-periods a[href]';
+  document.addEventListener('pointerover', (event) => {
+    if (event.pointerType === 'touch') return;
+    const anchor = event.target.closest?.(PREFETCH_SELECTOR);
+    if (!anchor) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => prefetchUrl(anchor.href), 85);
+  }, { passive: true });
+  document.addEventListener('pointerout', (event) => {
+    const anchor = event.target.closest?.(PREFETCH_SELECTOR);
+    if (!anchor) return;
+    clearTimeout(hoverTimer);
+  }, { passive: true });
+  document.addEventListener('focusin', (event) => {
+    const anchor = event.target.closest?.(PREFETCH_SELECTOR);
+    if (anchor) prefetchUrl(anchor.href);
+  });
+
+  window.addEventListener('popstate', () => {
+    const currentPathSearch = location.pathname + location.search;
+    if (currentPathSearch === pjaxLastPathSearch) return;
+    pjaxLastPathSearch = currentPathSearch;
+    void navigatePjax(location.href, { push: false, scrollTop: false });
+  });
+}
+
+mountPage();
