@@ -1827,13 +1827,16 @@ input[type='search']:focus {
   background: #eaf5f0;
   color: #103f34;
 }
-.pipeline-tool.pipeline-list-link {
+.pipeline-tool.pipeline-list-link,
+.pipeline-tool.pipeline-primary-btn {
   padding-inline: 20px;
   border-color: #103f34;
   background: #103f34;
   color: #fff;
+  cursor: pointer;
 }
-.pipeline-tool.pipeline-list-link:hover {
+.pipeline-tool.pipeline-list-link:hover,
+.pipeline-tool.pipeline-primary-btn:hover {
   background: #175347;
   color: #fff;
 }
@@ -2385,10 +2388,13 @@ button.pipeline-action {
   background: #e4f5ee;
 }
 .pipeline-history-btn {
+  width: 38px;
+  padding: 0;
+  justify-content: center;
   border-color: #cfe0da;
   background: #ffffff;
   color: #163b38;
-  font-weight: 600;
+  cursor: pointer;
 }
 .pipeline-history-btn:hover {
   border-color: #8bb9aa;

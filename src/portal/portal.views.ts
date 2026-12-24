@@ -352,10 +352,10 @@ function pipelineQuickLink(href: string, label: string, symbol: string) {
 }
 
 function pipelineBoard({
-  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', serverFiltered = false, historyButton = '',
+  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', endAction = '', serverFiltered = false, historyButton = '',
 }: {
   forecast?: boolean; editable: boolean; title: string; count: number; stages: number;
-  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; serverFiltered?: boolean; historyButton?: string;
+  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; endAction?: string; serverFiltered?: boolean; historyButton?: string;
 }) {
   const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
   const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
@@ -375,7 +375,7 @@ function pipelineBoard({
             ${filters}
           </div>
         </details>
-        ${list ? `<a class="pipeline-tool pipeline-list-link" href="${e(list)}">${icon('List')}Ver ${forecast ? 'oportunidades' : 'cuentas'}</a>` : ''}
+        ${endAction || (list ? `<a class="pipeline-tool pipeline-list-link" href="${e(list)}">${icon('List')}Ver ${forecast ? 'oportunidades' : 'cuentas'}</a>` : '')}
         <div class="pipeline-scroll-controls" role="group" aria-label="Desplazar el embudo" hidden>
           <button type="button" class="pipeline-tool" data-pipeline-scroll="-1" aria-controls="${board}" aria-label="Etapas anteriores">${icon('ChevronLeft')}</button>
           <button type="button" class="pipeline-tool" data-pipeline-scroll="1" aria-controls="${board}" aria-label="Etapas siguientes">${icon('ChevronRight')}</button>
@@ -511,7 +511,8 @@ export function accountPipeline(accounts: Record<string, unknown>[], canEditAcco
     primaryAction: canCreate ? `<button type="button" class="pipeline-tool pipeline-create-account" data-open-quick-account
       aria-haspopup="dialog" aria-controls="quick-account">${icon('Plus')}Crear cuenta</button>` : '',
     historyButton: superAdmin ? `<button type="button" class="pipeline-tool pipeline-history-btn" data-open-pipeline-history
-      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}Historial</button>` : '',
+      aria-label="Historial de cambios" title="Historial de cambios" data-pipeline-tip="Historial de cambios"
+      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}</button>` : '',
     stageOptions: stages.map(([status]) => {
       const known = byStatus.has(status);
       return `<option value="${known ? e(status) : '__sin_estado'}">${e(known ? label(status) : status)}</option>`;
@@ -615,10 +616,16 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
   const choice = (value: string | number, selected: unknown, label: unknown) =>
     `<option value="${e(value)}"${value === selected ? ' selected' : ''}>${e(label)}</option>`;
   const superAdmin = isSuperAdmin(user);
+  const createOpportunityBtn = canOpenAccounts
+    ? `<button type="button" class="pipeline-tool pipeline-primary-btn" data-open-forecast-opportunity
+      aria-haspopup="dialog" aria-controls="forecast-opportunity-dialog">${icon('Plus')}Crear oportunidad</button>`
+    : '';
   return pipelineBoard({
-    forecast: true, editable: true, title: 'Forecast de oportunidades', count: included, stages: definitions.length, columns, list,
+    forecast: true, editable: true, title: 'Forecast de oportunidades', count: included, stages: definitions.length, columns, list: canOpenAccounts ? '' : list,
+    endAction: createOpportunityBtn,
     historyButton: superAdmin ? `<button type="button" class="pipeline-tool pipeline-history-btn" data-open-pipeline-history
-      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}Historial</button>` : '',
+      aria-label="Historial de cambios" title="Historial de cambios" data-pipeline-tip="Historial de cambios"
+      aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}</button>` : '',
     stageOptions: definitions.map(([code, label]) => choice(code, undefined, code === 'PERDIDA' ? label : label + ' (' + code + ')')).join(''),
     serverFiltered: listParams.size > 0,
     filters: `<label>Probabilidad<select data-pipeline-probability><option value="">Todas</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option><option value="PERDIDA">Perdida</option></select></label>

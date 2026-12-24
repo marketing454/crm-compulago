@@ -204,7 +204,7 @@ function connectPipelineFilters(board) {
   const extraFilters = [type, segment, probability].filter(Boolean);
   const summary = page.querySelector('[data-pipeline-summary]');
   const filters = page.querySelector('.pipeline-filters');
-  const list = page.querySelector('.pipeline-list-link');
+  const list = page.querySelector('a.pipeline-list-link');
   const listBase = list ? new URL(list.href) : null;
   const stages = [...board.querySelectorAll('[data-account-stage]')];
   const popovers = [...page.querySelectorAll('[data-pipeline-popover]')];
@@ -1157,7 +1157,8 @@ if (pipelineScroll) {
   document.body.append(tooltip);
   const hide = () => { tooltip.hidden = true; };
 
-  for (const action of pipelineScroll.querySelectorAll('[data-pipeline-tip]')) {
+  const tipScope = pipelineScroll.closest('.account-pipeline-page') || pipelineScroll;
+  for (const action of tipScope.querySelectorAll('[data-pipeline-tip]')) {
     const show = () => {
       const rect = action.getBoundingClientRect();
       tooltip.textContent = action.dataset.pipelineTip;
@@ -1432,6 +1433,100 @@ const standardAccountDocument = document.querySelector('main > form [data-accoun
 if (standardAccountDocument) connectAccountDocument(standardAccountDocument);
 const opportunityAccount = document.querySelector('[data-opportunity-account]');
 if (opportunityAccount) connectOpportunityAccount(opportunityAccount);
+const forecastOpportunityDialogEl = document.querySelector('#forecast-opportunity-dialog');
+const openForecastOpportunityBtn = document.querySelector('[data-open-forecast-opportunity]');
+if (forecastOpportunityDialogEl && openForecastOpportunityBtn) {
+  const form = forecastOpportunityDialogEl.querySelector('form');
+  const body = form.querySelector('.quick-account-body');
+  const error = form.querySelector('[data-forecast-opportunity-error]');
+  const save = form.querySelector('button[type="submit"]');
+  const dismiss = [...form.querySelectorAll('[data-close-forecast-opportunity]')];
+  let saving = false;
+
+  openForecastOpportunityBtn.addEventListener('click', () => {
+    if (forecastOpportunityDialogEl.open) return;
+    form.reset();
+    form.elements.valor_estimado.setCustomValidity('');
+    const searchInput = form.querySelector('#opportunity-account-search');
+    const select = form.elements.namedItem('cliente_id');
+    const pickerStatus = form.querySelector('[data-account-picker-status]');
+    const pickerMenu = form.querySelector('.account-picker-menu');
+    if (select) select.value = '';
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.setCustomValidity('');
+      searchInput.setAttribute('aria-expanded', 'false');
+    }
+    if (pickerStatus) pickerStatus.textContent = '';
+    if (pickerMenu) pickerMenu.hidden = true;
+    const billingDetails = form.querySelector('.opportunity-billing');
+    if (billingDetails) billingDetails.open = false;
+    for (const sel of form.querySelectorAll('select')) sel.dispatchEvent(new Event('px-select:sync'));
+    error.hidden = true;
+    forecastOpportunityDialogEl.showModal();
+    body.scrollTop = 0;
+    (searchInput && !searchInput.disabled ? searchInput : form.elements.solucion_0)?.focus({ preventScroll: true });
+  });
+
+  for (const button of dismiss) button.addEventListener('click', () => forecastOpportunityDialogEl.close());
+  forecastOpportunityDialogEl.addEventListener('cancel', (event) => {
+    if (saving) event.preventDefault();
+  });
+  forecastOpportunityDialogEl.addEventListener('close', () => {
+    openForecastOpportunityBtn.focus({ preventScroll: true });
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    saving = true;
+    save.disabled = true;
+    error.hidden = true;
+    body.inert = true;
+    for (const button of dismiss) button.disabled = true;
+    const fallback = 'No se pudo confirmar el guardado. Revisa el embudo antes de volver a intentar.';
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: new URLSearchParams(new FormData(form)),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !Number.isSafeInteger(result.id) || result.id <= 0) {
+        error.textContent = result.message || fallback;
+        error.hidden = false;
+        return;
+      }
+      forecastOpportunityDialogEl.close();
+      if (result.pendingAssignment) {
+        if (result.path) {
+          location.assign(result.path + '?toast=b2b_pendiente');
+        } else {
+          window.CrmToast?.show({
+            title: 'Enviada a B2B Store',
+            message: 'Oportunidad enviada a B2B Store para asignación.',
+            variant: 'success',
+            duration: 5000,
+          });
+        }
+        return;
+      }
+      const nextUrl = new URL(location.href);
+      nextUrl.searchParams.set('toast', 'creado');
+      location.assign(nextUrl.pathname + nextUrl.search);
+    } catch {
+      error.textContent = fallback;
+      error.hidden = false;
+    } finally {
+      saving = false;
+      save.disabled = false;
+      body.inert = false;
+      for (const button of dismiss) button.disabled = false;
+      if (forecastOpportunityDialogEl.open && !error.hidden) error.focus();
+    }
+  });
+}
+
 const pipelineCreateAccount = document.querySelector('.pipeline-tools [data-open-quick-account]');
 const quickAccountDialog = document.querySelector('#quick-account');
 if (pipelineCreateAccount && quickAccountDialog) {

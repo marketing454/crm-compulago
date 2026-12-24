@@ -385,6 +385,73 @@ function opportunityFields(
     </details>`;
 }
 
+function opportunityAccountPicker(
+  accounts: Record<string, unknown>[],
+  accountId: number,
+  canCreateAccount: boolean,
+  preservedName?: string,
+) {
+  const preserveLinkedAccount = Boolean(preservedName);
+  return `<div class="opportunity-account-picker"${preserveLinkedAccount ? '' : ' data-opportunity-account'}>
+    <label${preserveLinkedAccount ? '' : ' data-account-select-label'}>Cuenta asociada<select name="cliente_id"${preserveLinkedAccount ? '' : ' required'}>
+      <option value="">${preserveLinkedAccount ? e(preservedName) : 'Seleccionar cuenta'}</option>${accounts.map((account) =>
+        `<option value="${Number(account.id)}" data-name="${e(account.nombre)}" data-nit="${e(account.tax_id)}"${accountId === Number(account.id) ? ' selected' : ''}>${e(account.nombre)}${account.tax_id ? ' · ' + e(account.tax_id) : ''}</option>`,
+      ).join('')}
+    </select></label>
+    <div class="account-picker-enhanced" data-account-picker-ui hidden>
+      <label for="opportunity-account-search">Cuenta asociada</label>
+      <div class="account-picker-controls">
+        <div class="account-picker-search">
+          ${icon('Search')}<input id="opportunity-account-search" type="text" role="combobox" aria-autocomplete="list" aria-controls="opportunity-account-results" aria-expanded="false" autocomplete="off" maxlength="250" placeholder="Buscar por NIT o razón social" disabled><span class="px-chevron" aria-hidden="true"></span>
+        </div>
+        ${canCreateAccount ? `<button type="button" class="btn secondary" data-open-quick-account aria-label="Crear cuenta" title="Crear cuenta" aria-haspopup="dialog" aria-controls="quick-account">${icon('UserPlus')}</button>` : ''}
+      </div>
+      <div class="account-picker-menu px-menu" hidden>
+        <ul role="listbox" id="opportunity-account-results" aria-label="Cuentas disponibles"></ul>
+        <p data-account-picker-empty hidden>No se encontraron cuentas.</p>
+      </div>
+      <span class="account-picker-status" role="status" data-account-picker-status></span>
+    </div>
+  </div>`;
+}
+
+export async function forecastOpportunityDialog(store: PortalStore, token: string, user: User) {
+  const accountsVisible = canSeeAccounts(user);
+  if (!accountsVisible || !['ADMIN', 'SOPORTE'].includes(user.rol)) return '';
+  const admin = user.rol === 'ADMIN';
+  const team = canViewCommercialTeam(user);
+  const canCreateAccount = canCreateCommercialAccount(user);
+  const [accounts, assignedAdvisors, quickAdvisors] = await Promise.all([
+    store.query(
+      "SELECT id,COALESCE(NULLIF(nombre_empresa,''),nombre) nombre,tax_id FROM usuarios WHERE rol='CLIENTE'" +
+      (team ? '' : ' AND ' + commercialAccountOwnerSql(user) + '=?') + ' ORDER BY nombre,id',
+      team ? [] : [user.id],
+    ),
+    corporateAssignmentOptions(store, user),
+    canCreateAccount && admin ? store.query<AccountAdvisor>(accountAdvisors) : Promise.resolve(undefined),
+  ]);
+  const picker = opportunityAccountPicker(accounts, 0, canCreateAccount);
+  const assignment = assignedAdvisors ? accountOwner(assignedAdvisors, 0, true) : '';
+  const quickAccountModal = canCreateAccount
+    ? quickAccountDialog(token, quickAdvisors ?? assignedAdvisors ?? [], 'associate',
+      admin || assignedAdvisors ? undefined : user.nombre, Boolean(assignedAdvisors))
+    : '';
+  return `<dialog id="forecast-opportunity-dialog" class="quick-account-dialog quick-opportunity-dialog" aria-labelledby="forecast-opportunity-title">
+    <form class="card fields account-create opportunity-form" method="post" action="/app/oportunidades/forecast/crear">
+      <div class="quick-account-header"><h2 id="forecast-opportunity-title">Crear oportunidad</h2><button type="button" class="icon-btn" data-close-forecast-opportunity aria-label="Cerrar">${icon('X')}</button></div>
+      ${hidden(token)}
+      <div class="quick-account-body">
+        <p class="account-create-error" data-forecast-opportunity-error role="alert" tabindex="-1" hidden></p>
+        ${opportunityFields(picker, 0, undefined, undefined, assignment)}
+      </div>
+      <div class="account-create-actions">
+        <button class="btn secondary" type="button" data-close-forecast-opportunity>Cancelar</button>
+        <button type="submit">Crear oportunidad</button>
+      </div>
+    </form>
+  </dialog>` + quickAccountModal;
+}
+
 export function pipelineOpportunityDialog(token: string, advisors?: AccountAdvisor[]) {
   const account = '<input type="hidden" name="cliente_id">' +
     '<label>Cuenta asociada<output class="quick-opportunity-account" name="account_display"></output></label>';
@@ -696,27 +763,12 @@ export async function modulePage(
     );
     const accountId = Number(attempt ? attempt.data.cliente_id : op?.cliente_id ?? query.cliente);
     const preserveLinkedAccount = Boolean(op?.tienda || op?.asignada_por_equipo) && !accounts.some((account) => Number(account.id) === accountId);
-    const picker = `<div class="opportunity-account-picker"${preserveLinkedAccount ? '' : ' data-opportunity-account'}>
-      <label${preserveLinkedAccount ? '' : ' data-account-select-label'}>Cuenta asociada<select name="cliente_id"${preserveLinkedAccount ? '' : ' required'}>
-        <option value="">${preserveLinkedAccount ? e(op?.razon_social) : 'Seleccionar cuenta'}</option>${accounts.map((account) =>
-          `<option value="${Number(account.id)}" data-name="${e(account.nombre)}" data-nit="${e(account.tax_id)}"${accountId === Number(account.id) ? ' selected' : ''}>${e(account.nombre)}${account.tax_id ? ' · ' + e(account.tax_id) : ''}</option>`,
-        ).join('')}
-      </select></label>
-      <div class="account-picker-enhanced" data-account-picker-ui hidden>
-        <label for="opportunity-account-search">Cuenta asociada</label>
-        <div class="account-picker-controls">
-          <div class="account-picker-search">
-            ${icon('Search')}<input id="opportunity-account-search" type="text" role="combobox" aria-autocomplete="list" aria-controls="opportunity-account-results" aria-expanded="false" autocomplete="off" maxlength="250" placeholder="Buscar por NIT o razón social" disabled><span class="px-chevron" aria-hidden="true"></span>
-          </div>
-          ${canCreateAccount ? `<button type="button" class="btn secondary" data-open-quick-account aria-label="Crear cuenta" title="Crear cuenta" aria-haspopup="dialog" aria-controls="quick-account">${icon('UserPlus')}</button>` : ''}
-        </div>
-        <div class="account-picker-menu px-menu" hidden>
-          <ul role="listbox" id="opportunity-account-results" aria-label="Cuentas disponibles"></ul>
-          <p data-account-picker-empty hidden>No se encontraron cuentas.</p>
-        </div>
-        <span class="account-picker-status" role="status" data-account-picker-status></span>
-      </div>
-    </div>`;
+    const picker = opportunityAccountPicker(
+      accounts,
+      accountId,
+      canCreateAccount,
+      preserveLinkedAccount ? String(op?.razon_social ?? '') : undefined,
+    );
     const assignedAdvisors = await corporateAssignmentOptions(store, user);
     const assignment = !id && assignedAdvisors ? accountOwner(assignedAdvisors, Number(attempt?.data.asignado), true) : '';
     fields = opportunityFields(picker, id, op, attempt, assignment);

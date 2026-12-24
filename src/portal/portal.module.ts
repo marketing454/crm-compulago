@@ -1,4 +1,4 @@
-import { commercialGoalForm, contactPage, corporateAssignmentOptions, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
+import { commercialGoalForm, contactPage, corporateAssignmentOptions, forecastOpportunityDialog, modulePage, pipelineAccountDialogs, pipelineOpportunityDialog, profilePermissionForm, publicOpportunityPage, publicRegistration } from './forms';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
@@ -707,8 +707,39 @@ class PortalController {
       return reply.redirect('/app/oportunidades/forecast' + (queryString ? '?' + queryString : ''), HttpStatus.FOUND);
     }
     const query = (request.query ?? {}) as Record<string, string>;
-    const data = await this.commercialData(user, query);
-    return this.render(reply, request, user, 'Forecast (Pipeline)', forecastPipeline(user, data, token(request)));
+    const csrf = token(request);
+    const [data, createDialog] = await Promise.all([
+      this.commercialData(user, query),
+      forecastOpportunityDialog(this.store, csrf, user),
+    ]);
+    return this.render(reply, request, user, 'Forecast (Pipeline)', forecastPipeline(user, data, csrf) + createDialog);
+  }
+
+  @Post('/app/oportunidades/forecast/crear')
+  @RouteConfig({ rateLimit: { max: 20, timeWindow: '1 minute' } })
+  async createForecastOpportunity(
+    @Body() form: Record<string, unknown> | undefined,
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const user = await this.currentUser(request);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!user || !['ADMIN', 'SOPORTE'].includes(user.rol) || !canSeeAccounts(user) || !form || !checkToken(request, form.csrf)) {
+      return reply.code(403).send({ message: 'Se requiere una sesión autorizada para crear la oportunidad.' });
+    }
+    try {
+      const id = await this.store.change(user, 'oportunidades', { ...form, id: '0', action: 'guardar' }, request.ip);
+      if (isB2BStoreExecutive(user)) {
+        return reply.code(201).send({
+          id, pendingAssignment: true,
+          path: canVisitModulePath(user, '/app/oportunidades/b2b-store') ? '/app/oportunidades/b2b-store' : undefined,
+        });
+      }
+      return reply.code(201).send({ id });
+    } catch (error) {
+      if (error instanceof OperationError) return reply.code(422).send({ message: error.message });
+      throw error;
+    }
   }
 
   @Post('/app/oportunidades/forecast/mover')

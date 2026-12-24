@@ -347,7 +347,9 @@ test('toasts estilo @arunachalam y modal de historial solo para SuperAdmin', () 
   assert.match(forecastAdmin, /data-pipeline-undo/);
   assert.match(forecastAdmin, /id="opportunity-order-dialog"/);
   assert.match(forecastAdmin, /id="opportunity-billing-dialog"[\s\S]*?data-billing-order-field hidden[\s\S]*?Número de orden de ensamble[\s\S]*?name="orden_ensamble"/);
-  assert.match(forecastAdmin, /data-open-pipeline-history/);
+  assert.match(forecastAdmin, /data-open-pipeline-history[\s\S]*?aria-label="Historial de cambios"[\s\S]*?<svg[^>]*data-icon="History"[\s\S]*?<\/svg><\/button>/);
+  assert.match(forecastAdmin, /data-open-forecast-opportunity[\s\S]*?Crear oportunidad<\/button>/);
+  assert.doesNotMatch(forecastAdmin, /Ver oportunidades<\/a>/);
   assert.match(forecastAdmin, /id="pipeline-history-dialog"/);
   assert.match(forecastAdmin, /data-history-url="\/app\/oportunidades\/forecast\/historial"/);
 
@@ -437,4 +439,21 @@ test('Facturado (F) se refresca mensualmente en Forecast y Tablero conservando m
   const statusAll = dashAll.match(/<article class="co-card co-status">[\s\S]*?<\/article>/)[0];
   assert.match(forecastAll, /Venta Forecast<\/span><strong>.*?\$20\.000\.000.*?2 oportunidades facturadas/);
   assert.match(statusAll, /Facturado \(F\)<\/span><b>2<\/b>/);
+});
+
+test('el modal de crear oportunidad en Forecast incluye buscador de cuenta y alta rápida', async () => {
+  const { forecastOpportunityDialog } = require('../dist/portal/forms');
+  const admin = { id: 1, rol: 'ADMIN', perfil_corporativo: 'SUPERADMIN', nombre: 'Yohan' };
+  const store = {
+    query: async (sql) => {
+      if (sql.includes("rol='CLIENTE'")) return [{ id: 10, nombre: 'JONAN SAS', tax_id: '890400719-2' }];
+      return [{ id: 3, nombre: 'Luis Montes' }];
+    },
+  };
+  const html = await forecastOpportunityDialog(store, 'tok', admin);
+  assert.match(html, /id="forecast-opportunity-dialog"/);
+  assert.match(html, /action="\/app\/oportunidades\/forecast\/crear"/);
+  assert.match(html, /id="opportunity-account-search"/);
+  assert.match(html, /JONAN SAS · 890400719-2/);
+  assert.match(html, /id="quick-account"/);
 });
