@@ -1,4 +1,5 @@
 import { commercialPriorities } from './commercial-priorities';
+import { activityTypes, type ActivityType } from './calendar';
 import { icons } from 'lucide';
 import { isPlpHibernating, plpSections } from '../loyalty/plp-access';
 import { canCreateCommercialAccount, canEditCommercialOpportunity, canEditCommercialRecord, canViewCommercialTeam, commercialAccountOwnerId, commercialOpportunityOwnerId, corporateProfiles, isB2BStoreExecutive, isCommercialExecutive, isCorporateProfile, isSuperAdmin, staffProfileLabel } from './corporate-profiles';
@@ -1493,6 +1494,14 @@ const compactColumns: Record<string, string[]> = {
 const longFields = new Set(['Descripción', 'Mensaje', 'Contenido', 'Motivo', 'Resumen']);
 const statFields = new Set(['Tickets', 'Clientes', 'Cuentas', 'Agentes', 'Individuales']);
 
+const drawerCalendarLabels: Record<ActivityType, string> = {
+  REUNION: 'Agendar reunión',
+  LLAMADA: 'Programar llamada',
+  SEGUIMIENTO: 'Agendar seguimiento',
+  VISITA: 'Agendar visita',
+  TAREA: 'Crear tarea',
+};
+
 export function records(
   title: string,
   rows: Record<string, unknown>[],
@@ -1500,6 +1509,7 @@ export function records(
   actions: (row: Record<string, unknown>) => string,
   admin: boolean,
   key = '',
+  options: { calendarQuickActions?: boolean } = {},
 ) {
   const accounts = key === 'clientes';
   const opportunities = key === 'oportunidades';
@@ -1633,6 +1643,20 @@ export function records(
               : key === 'departamentos' && row._departamento
                 ? `<a class="btn" href="/portal/usuarios?departamento=${Number(row._departamento)}">${icon('ArrowUpRight')}Ver usuarios</a>`
                 : '';
+        const calAccountId = Number(row._cliente || (accounts ? row._id : 0)) || 0;
+        const calOpportunityId = opportunities ? Number(row._id) || 0 : 0;
+        const calendarQuickHtml =
+          options.calendarQuickActions && (opportunities || accounts)
+            ? `<div class="drawer-cal-actions" role="group" aria-label="Acciones rápidas de calendario">${(Object.entries(activityTypes) as [ActivityType, (typeof activityTypes)[ActivityType]][])
+                .map(
+                  ([typeKey, meta]) =>
+                    `<button type="button" class="icon-btn drawer-cal-btn tone-${meta.tone}" data-quick-activity="${typeKey}"` +
+                    (calAccountId ? ` data-activity-account="${calAccountId}"` : '') +
+                    (calOpportunityId ? ` data-activity-opportunity="${calOpportunityId}"` : '') +
+                    ` data-activity-record-name="${e(rowTitle)}" title="${drawerCalendarLabels[typeKey]}" aria-label="${drawerCalendarLabels[typeKey]}">${icon(meta.icon)}</button>`,
+                )
+                .join('')}</div>`
+            : '';
         return {
           cells: [
             ...(selectAccounts ? [checkbox(`form="accounts-delete" name="cuentas" value="${Number(row._id)}" data-select-account aria-label="Seleccionar ${e(row.Empresa || rowTitle)}"`)] : []),
@@ -1645,7 +1669,7 @@ export function records(
             title: rowTitle,
             badgeHtml,
             body: statsHtml + detailsHtml + notesHtml,
-            foot: primaryCta + rowActions,
+            foot: primaryCta + calendarQuickHtml + rowActions,
           },
         };
       }),

@@ -178,4 +178,30 @@ test('Agenda comercial, Actividades, permisos y atajos en Dashboard funcionan de
     opportunities: [{ id: 3, cliente_id: 10, asesor_id: 3, estado: 'ES', razon_social: 'JONAN SAS', fecha_cierre: '2026-12-24', valor_estimado: 1000 }],
   });
   assert.match(dashHtml, /href="\/app\/calendario\?nueva=1&amp;oportunidad=3&amp;cuenta=10"/);
+
+  const { modulePage } = require('../dist/portal/forms');
+  return modulePage(
+    {
+      calendarModalChoices: async () => ({
+        accounts: [{ id: 10, nombre: 'JONAN SAS', tax_id: '890400719-2' }],
+        opportunities: [{ id: 3, cliente_id: 10, razon_social: 'JONAN SAS', estado: 'POC' }],
+        advisors: [{ id: 1, nombre: 'Yohan' }],
+      }),
+    },
+    admin,
+    'oportunidades',
+    'Oportunidades',
+    [{ _id: 3, _cliente: 10, _agente: 1, _autor: 1, _dias: 1, ID: 3, NIT: '890400719-2', Cuenta: 'JONAN SAS', Valor: 1000, Estado: 'POC', Ejecutivo: 'Yohan', 'Fecha de creación': '24/12/2026' }],
+    'tok',
+    {},
+  ).then((oppHtml) => {
+    assert.match(oppHtml, /data-quick-activity="REUNION"/);
+    assert.match(oppHtml, /data-quick-activity="LLAMADA"/);
+    assert.match(oppHtml, /data-quick-activity="SEGUIMIENTO"/);
+    assert.match(oppHtml, /data-quick-activity="VISITA"/);
+    assert.match(oppHtml, /data-quick-activity="TAREA"/);
+    assert.match(oppHtml, /data-activity-account="10"/);
+    assert.match(oppHtml, /data-activity-opportunity="3"/);
+    assert.match(oppHtml, /id="activity-modal"/);
+  });
 });

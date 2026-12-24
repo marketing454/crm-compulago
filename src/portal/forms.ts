@@ -3,7 +3,8 @@ import { escapeHtml as e, icon, labeledCheckbox, money, page, passwordInput, rec
 import { User, PortalStore } from './portal.store';
 import { tiers } from './operations';
 import { canCreateCommercialAccount, canEditCommercialOpportunity, canManageCommercialGoals, canViewCommercialTeam, commercialAccountOwnerSql, commercialOpportunityOwnerSql, corporateExecutivesSql, corporateProfiles, executiveOpportunitySql, isCorporateProfile, managedCorporateProfiles, mustAssignCommercialExecutive, superAdminApproval, type ManagedCorporateProfile } from './corporate-profiles';
-import { canSeeAccounts, profileModuleCatalog } from './module-access';
+import { canSeeAccounts, canVisitModulePath, profileModuleCatalog } from './module-access';
+import { activityModal } from './calendar-views';
 import { isPlpHibernating } from '../loyalty/plp-access';
 import type { RowDataPacket } from 'mysql2/promise';
 import { canonicalOpportunitySolution, formatOpportunityAmount, isOpportunityWorkflowStage, opportunityAge, opportunityCreatedDay, opportunityProbability, opportunitySolutions, opportunityWorkflow, opportunityAmountPattern, opportunityStateLabel, opportunityToday, savedOpportunitySolutions, selectedOpportunitySolutions, validOpportunityDate } from './opportunities';
@@ -573,7 +574,21 @@ export async function modulePage(
       (key !== 'clientes' && key !== 'registros' && key !== 'oportunidades' && admin));
   const adding = create && query.nuevo === '1' && !id;
   if (!canEditRow && !adding) {
-    if (key !== 'clientes') return records(title, rows, tools, actions, admin, key);
+    const canScheduleActivity =
+      staff &&
+      (key === 'oportunidades' || key === 'clientes') &&
+      canVisitModulePath(user, '/app/calendario/actividades/guardar');
+    const modalHtml = canScheduleActivity
+      ? (() => {
+          const fallbackAdvisors = [{ id: user.id, nombre: user.nombre }] as unknown as RowDataPacket[];
+          return typeof store?.calendarModalChoices === 'function'
+            ? store.calendarModalChoices(user).then((c) => activityModal(token, user, c.accounts, c.opportunities, c.advisors))
+            : Promise.resolve(activityModal(token, user, [], [], fallbackAdvisors));
+        })()
+      : Promise.resolve('');
+    if (key !== 'clientes') {
+      return records(title, rows, tools, actions, admin, key, { calendarQuickActions: canScheduleActivity }) + (await modalHtml);
+    }
     const agents = canViewCommercialTeam(user) && typeof store?.query === 'function'
       ? await store.query("SELECT id,nombre FROM usuarios WHERE rol='SOPORTE' ORDER BY nombre")
       : [];
@@ -606,7 +621,7 @@ export async function modulePage(
         <button class="danger" type="submit" name="action" value="borrar_seleccion" hidden data-accounts-delete data-confirm="¿Borrar las cuentas seleccionadas?" data-confirm-title="Borrar cuentas">${icon('Trash2')}Borrar</button>
       </form>` : ''}
     </div>`;
-    return records(title, rows, toolbar, actions, admin, key);
+    return records(title, rows, toolbar, actions, admin, key, { calendarQuickActions: canScheduleActivity }) + (await modalHtml);
   }
   const back = `<a href="${path}">← ${e(title)}</a>`;
   const form = (heading: string, fields: string, buttons: string) => {

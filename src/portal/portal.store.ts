@@ -1284,7 +1284,7 @@ export class PortalStore implements OnApplicationShutdown {
     }
     const accountJoin = commercialOpportunityAccount(user);
 
-    const [activities, milestones, accounts, opportunities, advisors] = await Promise.all([
+    const [activities, milestones, choices] = await Promise.all([
       this.query<RowDataPacket>(
         `SELECT a.id, a.titulo, a.tipo, DATE_FORMAT(a.fecha,'%Y-%m-%d') fecha,
           TIME_FORMAT(a.hora_inicio,'%H:%i') hora_inicio, TIME_FORMAT(a.hora_fin,'%H:%i') hora_fin,
@@ -1316,6 +1316,22 @@ export class PortalStore implements OnApplicationShutdown {
             milestoneArgs,
           )
         : [],
+      this.calendarModalChoices(user),
+    ]);
+
+    return {
+      activities: activities as unknown as CalendarActivity[],
+      milestones: milestones as unknown as ForecastMilestone[],
+      accounts: choices.accounts,
+      opportunities: choices.opportunities,
+      advisors: choices.advisors,
+    };
+  }
+
+  async calendarModalChoices(user: User) {
+    const team = canViewCommercialTeam(user);
+    const accountJoin = commercialOpportunityAccount(user);
+    const [accounts, opportunities, advisors] = await Promise.all([
       canSeeAccounts(user)
         ? this.query<RowDataPacket>(
             "SELECT id, COALESCE(NULLIF(nombre_empresa,''), nombre) nombre, tax_id FROM usuarios WHERE rol='CLIENTE'" +
@@ -1338,14 +1354,7 @@ export class PortalStore implements OnApplicationShutdown {
           )
         : [{ id: user.id, nombre: user.nombre, rol: user.rol, perfil_corporativo: user.perfil_corporativo ?? null } as unknown as RowDataPacket],
     ]);
-
-    return {
-      activities: activities as unknown as CalendarActivity[],
-      milestones: milestones as unknown as ForecastMilestone[],
-      accounts,
-      opportunities,
-      advisors,
-    };
+    return { accounts, opportunities, advisors };
   }
 
   async activityById(user: User, id: number): Promise<CalendarActivity | null> {

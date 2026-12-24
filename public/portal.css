@@ -3266,6 +3266,32 @@ body.pipeline-dragging * {
 .drawer-foot .actions {
   margin-left: auto;
 }
+.drawer-cal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.drawer-cal-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid #d7e4df;
+  color: #365650;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.drawer-cal-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+.drawer-cal-btn:active {
+  transform: scale(0.95);
+}
+.drawer-cal-btn.tone-blue:hover { background: #eef4ff; border-color: #bfd4fa; color: #1d4ed8; }
+.drawer-cal-btn.tone-emerald:hover { background: #e8f7f1; border-color: #a9dec9; color: #0b7a5c; }
+.drawer-cal-btn.tone-violet:hover { background: #f3effe; border-color: #d2c2fb; color: #6d28d9; }
+.drawer-cal-btn.tone-amber:hover { background: #fef6e7; border-color: #f4d599; color: #b45309; }
+.drawer-cal-btn.tone-slate:hover { background: #eef3f5; border-color: #c5d4dc; color: #334155; }
 .drawer-foot .btn {
   padding: 9px 14px;
   font-size: 13.5px;

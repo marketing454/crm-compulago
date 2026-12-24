@@ -2455,49 +2455,26 @@ document.addEventListener('change', (event) => {
   setTimeout(() => burst.remove(), 500);
 });
 
-function mountCalendarPage(signal) {
-const calendarPage = document.querySelector('[data-calendar-page]');
-if (calendarPage) {
-  const payloadEl = document.querySelector('#calendar-day-data');
-  const payload = payloadEl ? JSON.parse(payloadEl.textContent || '{}') : {};
-  const activityList = Array.isArray(payload.activities) ? payload.activities : [];
-  const milestoneList = Array.isArray(payload.milestones) ? payload.milestones : [];
-  const activityById = new Map(activityList.map((a) => [Number(a.id), a]));
+function connectActivityModal(signal, options = {}) {
   const modal = document.querySelector('#activity-modal');
   const modalForm = modal?.querySelector('form');
-  const modalTitle = modal?.querySelector('[data-activity-modal-title]');
-  const modalError = modal?.querySelector('[data-activity-error]');
-  const modalSubmit = modal?.querySelector('[data-activity-submit]');
-  const resultWrap = modal?.querySelector('[data-activity-result-wrap]');
-  const accountSelect = modalForm?.querySelector('[data-cal-account-select]');
-  const oppSelect = modalForm?.querySelector('[data-cal-opp-select]');
+  if (!modal || !modalForm) return null;
+
+  const modalTitle = modal.querySelector('[data-activity-modal-title]');
+  const modalError = modal.querySelector('[data-activity-error]');
+  const modalSubmit = modal.querySelector('[data-activity-submit]');
+  const resultWrap = modal.querySelector('[data-activity-result-wrap]');
+  const accountSelect = modalForm.querySelector('[data-cal-account-select]');
+  const oppSelect = modalForm.querySelector('[data-cal-opp-select]');
   const allOppOptions = oppSelect ? [...oppSelect.options].map((opt) => ({
     value: opt.value,
     label: opt.textContent,
     account: opt.dataset.account || '0',
   })) : [];
-  let selectedDate = payload.selectedDate || payload.today || '';
-  const visibleLayers = { activities: true, milestones: true };
   let savingActivity = false;
 
-  const calSvg = (paths, size = 14) => {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', String(size));
-    svg.setAttribute('height', String(size));
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const d of paths) {
-      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      p.setAttribute('d', d);
-      svg.append(p);
-    }
-    return svg;
-  };
+  const todayIso = () => options.getDefaultDate?.() ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
   function syncOpportunityChoices(preserveValue) {
     if (!oppSelect || !accountSelect) return;
@@ -2540,6 +2517,7 @@ if (calendarPage) {
       resultLabel: 'Acuerdos de la reunión',
       resultPlaceholder: '¿Qué se aprobó y cuáles son los compromisos?',
       submitLabel: 'Agendar reunión',
+      savedTitle: 'Reunión agendada',
     },
     LLAMADA: {
       titleLabel: 'Motivo de la llamada',
@@ -2557,6 +2535,7 @@ if (calendarPage) {
       resultLabel: 'Resultado de la llamada',
       resultPlaceholder: '¿Contestó? ¿Qué se acordó o cuándo volver a llamar?',
       submitLabel: 'Programar llamada',
+      savedTitle: 'Llamada programada',
     },
     SEGUIMIENTO: {
       titleLabel: 'Seguimiento a realizar',
@@ -2574,6 +2553,7 @@ if (calendarPage) {
       resultLabel: 'Avance / próximo paso',
       resultPlaceholder: '¿Qué respondió el cliente y cuál es el siguiente hito?',
       submitLabel: 'Guardar seguimiento',
+      savedTitle: 'Seguimiento agendado',
     },
     VISITA: {
       titleLabel: 'Motivo de la visita',
@@ -2591,6 +2571,7 @@ if (calendarPage) {
       resultLabel: 'Resumen de la visita',
       resultPlaceholder: 'Hallazgos en sitio, necesidades detectadas y próximos pasos…',
       submitLabel: 'Agendar visita',
+      savedTitle: 'Visita agendada',
     },
     TAREA: {
       titleLabel: 'Descripción de la tarea',
@@ -2608,11 +2589,11 @@ if (calendarPage) {
       resultLabel: 'Entregable / cierre',
       resultPlaceholder: '¿Qué se entregó o completó?',
       submitLabel: 'Crear tarea',
+      savedTitle: 'Tarea creada',
     },
   };
 
   function applyActivityTypeFields(tipo) {
-    if (!modalForm) return;
     const cfg = activityTypeFields[tipo] || activityTypeFields.REUNION;
     const isEditing = modalForm.elements.id.value !== '0';
     const titleLabel = modalForm.querySelector('[data-cal-title-label]');
@@ -2662,14 +2643,13 @@ if (calendarPage) {
     if (modalSubmit) modalSubmit.textContent = isEditing ? 'Guardar cambios' : cfg.submitLabel;
   }
 
-  for (const radio of modalForm?.querySelectorAll('input[name="tipo"]') ?? []) {
+  for (const radio of modalForm.querySelectorAll('input[name="tipo"]')) {
     radio.addEventListener('change', () => {
       if (radio.checked) applyActivityTypeFields(radio.value);
     });
   }
 
   function openActivityModal(opts = {}) {
-    if (!modal || !modalForm) return;
     const editing = opts.activity || null;
     modalForm.reset();
     modalError.hidden = true;
@@ -2681,7 +2661,7 @@ if (calendarPage) {
     if (radio) radio.checked = true;
 
     modalForm.elements.titulo.value = editing?.titulo || opts.titulo || '';
-    modalForm.elements.fecha.value = editing?.fecha || opts.fecha || selectedDate || payload.today || '';
+    modalForm.elements.fecha.value = editing?.fecha || opts.fecha || todayIso();
     modalForm.elements.hora_inicio.value = editing?.hora_inicio || '';
     modalForm.elements.hora_fin.value = editing?.hora_fin || '';
     modalForm.elements.prioridad.value = editing?.prioridad || 'MEDIA';
@@ -2692,10 +2672,23 @@ if (calendarPage) {
     if (modalForm.elements.responsable_id && editing?.responsable_id) {
       modalForm.elements.responsable_id.value = String(editing.responsable_id);
     }
+
+    const accountVal = editing?.cuenta_id ? String(editing.cuenta_id) : (opts.cuenta ? String(opts.cuenta) : '');
+    const oppVal = editing?.oportunidad_id ? String(editing.oportunidad_id) : (opts.oportunidad ? String(opts.oportunidad) : '');
     if (accountSelect) {
-      accountSelect.value = editing?.cuenta_id ? String(editing.cuenta_id) : (opts.cuenta ? String(opts.cuenta) : '');
+      if (accountVal && ![...accountSelect.options].some((o) => o.value === accountVal)) {
+        accountSelect.add(new Option(opts.recordName || `Cuenta #${accountVal}`, accountVal));
+      }
+      accountSelect.value = accountVal;
     }
-    syncOpportunityChoices(editing?.oportunidad_id ? String(editing.oportunidad_id) : (opts.oportunidad ? String(opts.oportunidad) : ''));
+    if (oppVal && oppSelect && !allOppOptions.some((o) => o.value === oppVal)) {
+      allOppOptions.push({
+        value: oppVal,
+        label: `OPT-${oppVal}${opts.recordName ? ' · ' + opts.recordName : ''}`,
+        account: accountVal || '0',
+      });
+    }
+    syncOpportunityChoices(oppVal);
     applyActivityTypeFields(tipo);
 
     if (resultWrap) {
@@ -2708,20 +2701,20 @@ if (calendarPage) {
     modalForm.elements.titulo.focus({ preventScroll: true });
   }
 
-  modalForm?.elements?.estado?.addEventListener('change', () => {
+  modalForm.elements?.estado?.addEventListener('change', () => {
     if (resultWrap && modalForm.elements.id.value === '0') {
       resultWrap.hidden = modalForm.elements.estado.value !== 'COMPLETADA';
     }
   });
 
-  for (const btn of modal?.querySelectorAll('[data-close-activity-modal]') ?? []) {
+  for (const btn of modal.querySelectorAll('[data-close-activity-modal]')) {
     btn.addEventListener('click', () => modal.close());
   }
-  modal?.addEventListener('cancel', (event) => {
+  modal.addEventListener('cancel', (event) => {
     if (savingActivity) event.preventDefault();
   });
 
-  modalForm?.addEventListener('submit', async (event) => {
+  modalForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (savingActivity) return;
     savingActivity = true;
@@ -2740,8 +2733,71 @@ if (calendarPage) {
         modalError.focus();
         return;
       }
+      const savedType = modalForm.querySelector('input[name="tipo"]:checked')?.value || 'REUNION';
+      const savedTitle = modalForm.elements.titulo.value.trim();
+      const savedDate = modalForm.elements.fecha.value;
       modal.close();
       invalidatePjaxCache();
+      if (typeof options.onSaved === 'function') {
+        options.onSaved(result, modalForm);
+      } else {
+        const cfg = activityTypeFields[savedType] || activityTypeFields.REUNION;
+        const targetAgenda = savedDate ? '/app/calendario?fecha=' + encodeURIComponent(savedDate) : '/app/calendario';
+        window.CrmToast?.show({
+          title: cfg.savedTitle || 'Actividad agendada',
+          message: savedTitle || 'Actividad guardada en tu calendario comercial.',
+          variant: 'success',
+          duration: 6000,
+          actions: {
+            label: 'Ver agenda',
+            variant: 'outline',
+            onClick: () => navigateOrAssign(targetAgenda, { bypassCache: true }),
+          },
+        });
+      }
+    } catch {
+      modalError.textContent = 'Error de conexión al guardar la actividad.';
+      modalError.hidden = false;
+    } finally {
+      savingActivity = false;
+      modalSubmit.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', (event) => {
+    const quickBtn = event.target.closest?.('[data-quick-activity]');
+    if (!quickBtn) return;
+    event.preventDefault();
+    if (detailDrawer?.open) detailDrawer.close();
+    openActivityModal({
+      tipo: quickBtn.dataset.quickActivity,
+      cuenta: quickBtn.dataset.activityAccount ? Number(quickBtn.dataset.activityAccount) : undefined,
+      oportunidad: quickBtn.dataset.activityOpportunity ? Number(quickBtn.dataset.activityOpportunity) : undefined,
+      recordName: quickBtn.dataset.activityRecordName || '',
+    });
+  }, { signal });
+
+  return { openActivityModal };
+}
+
+function mountCalendarPage(signal) {
+const calendarPage = document.querySelector('[data-calendar-page]');
+if (!calendarPage) {
+  connectActivityModal(signal);
+  return;
+}
+if (calendarPage) {
+  const payloadEl = document.querySelector('#calendar-day-data');
+  const payload = payloadEl ? JSON.parse(payloadEl.textContent || '{}') : {};
+  const activityList = Array.isArray(payload.activities) ? payload.activities : [];
+  const milestoneList = Array.isArray(payload.milestones) ? payload.milestones : [];
+  const activityById = new Map(activityList.map((a) => [Number(a.id), a]));
+  let selectedDate = payload.selectedDate || payload.today || '';
+  const visibleLayers = { activities: true, milestones: true };
+
+  const modalCtrl = connectActivityModal(signal, {
+    getDefaultDate: () => selectedDate || payload.today || '',
+    onSaved: (result, modalForm) => {
       const nextUrl = new URL(location.href);
       nextUrl.searchParams.delete('nueva');
       nextUrl.searchParams.delete('cuenta');
@@ -2751,14 +2807,28 @@ if (calendarPage) {
       }
       nextUrl.searchParams.set('toast', result.created ? 'actividad_creada' : 'actividad_actualizada');
       navigateOrAssign(nextUrl.pathname + nextUrl.search, { replace: true, bypassCache: true });
-    } catch {
-      modalError.textContent = 'Error de conexión al guardar la actividad.';
-      modalError.hidden = false;
-    } finally {
-      savingActivity = false;
-      modalSubmit.disabled = false;
-    }
+    },
   });
+  const openActivityModal = (opts) => modalCtrl?.openActivityModal(opts);
+
+  const calSvg = (paths, size = 14) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.append(p);
+    }
+    return svg;
+  };
 
   async function toggleActivityStatus(id, nextStatus, button) {
     if (button) button.disabled = true;
