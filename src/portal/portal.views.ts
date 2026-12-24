@@ -582,7 +582,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           <span class="pipeline-avatar" aria-hidden="true">${e(initials)}</span>
           <div class="pipeline-card-identity">
             ${canOpenEditor ? `<a href="${edit}" title="${e(name)}" data-pipeline-card-name>${e(name)}</a>` : `<strong title="${e(name)}" data-pipeline-card-name>${e(name)}</strong>`}
-            <span class="pipeline-card-nit" title="ID / NIT ${e(row.nit)}">${e(row.nit || 'Sin NIT')}</span>
+            <span class="pipeline-card-owner" data-card-owner title="${e(ownerTooltip)}">${icon('UserRound')}<span>${e(creatorName)}</span></span>
           </div>
           ${canOpenEditor ? pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen') : ''}
         </div>
@@ -603,7 +603,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         `)}
         <div class="pipeline-card-actions pipeline-forecast-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
           ${account && canOpenAccounts ? pipelineQuickLink(account, 'Ver cuenta', 'Building2') : ''}
-          <span class="pipeline-card-owner" data-card-owner title="${e(ownerTooltip)}">${icon('UserRound')}<span>${e(creatorName)}</span></span>
+          <span class="pipeline-card-nit" title="ID / NIT ${e(row.nit)}">${e(row.nit || 'Sin NIT')}</span>
           ${movable ? pipelineMove(id, row.estado, token, path + '/mover', opportunityWorkflow, 'Mover oportunidad') : ''}
         </div>
       </li>`;

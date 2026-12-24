@@ -2118,9 +2118,12 @@ input[type='search']:focus {
   max-width: 100%;
 }
 .pipeline-card-nit {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   color: #5b706b;
   font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2244,12 +2247,12 @@ input[type='search']:focus {
 .pipeline-card-owner {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  flex: 1 1 0;
+  gap: 4px;
+  max-width: 100%;
   min-width: 0;
-  color: #4b655e;
+  color: #546e68;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .pipeline-card-owner .icon {
   width: 13px;

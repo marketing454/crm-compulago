@@ -206,8 +206,8 @@ test('el embudo de forecast incluye seis etapas y conserva las oportunidades his
   assert.match(html, /<h2 id="account-stage-4">F<\/h2>[\s\S]*?<small class="account-stage-subtitle">Facturado<\/small>/);
   assert.match(html, /data-account-stage="ES"[\s\S]*?data-stage-amount>\$300[\s\S]*?name="origen" value="COTIZADA"/);
   const card = html.match(/<li class="pipeline-card"[^>]*data-board-name="1 OPT-1 [^"]*"[^>]*>[\s\S]*?<\/li>/)[0];
-  assert.match(card, /data-pipeline-card-name>Estudio activo<\/a>\s*<span class="pipeline-card-nit"[^>]*>900123456-7<\/span>/);
-  assert.match(card, /data-card-owner title="Creada por Jefe Comercial · Asignada a Laura Gómez"[\s\S]*?<span>Jefe Comercial<\/span>/);
+  assert.match(card, /data-pipeline-card-name>Estudio activo<\/a>\s*<span class="pipeline-card-owner" data-card-owner title="Creada por Jefe Comercial · Asignada a Laura Gómez"[\s\S]*?<span>Jefe Comercial<\/span><\/span>/);
+  assert.match(card, /pipeline-forecast-actions[\s\S]*?<span class="pipeline-card-nit"[^>]*>900123456-7<\/span>/);
   const summary = card.match(/<dl>([\s\S]*?)<\/dl>/)[1];
   assert.deepEqual([...summary.matchAll(/<dt>(.*?)<\/dt>/g)].map(([, label]) => label), ['Oportunidad', 'Soluciones', 'Valor']);
   const details = card.match(/<details class="pipeline-card-details">([\s\S]*?)<\/details>/)[1];
