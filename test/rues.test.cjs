@@ -120,10 +120,11 @@ test('formatColombiaTitle y UI de vista previa con botón Aceptar están present
   const root = path.resolve(__dirname, '..');
   const js = fs.readFileSync(path.join(root, 'public', 'portal.js'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'public', 'portal.css'), 'utf8');
+  assert.match(js, /nit-preview-dialog/);
   assert.match(js, /data-nit-accept/);
   assert.match(js, /Aceptar y llenar campos/);
   assert.match(js, /data-nit-dismiss/);
   assert.match(js, /is-autofilled/);
-  assert.match(css, /\.nit-preview-card\s*\{/);
+  assert.match(css, /\.nit-preview-dialog\s*\{/);
   assert.match(css, /input\.is-autofilled\s*\{/);
 });

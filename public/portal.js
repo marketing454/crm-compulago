@@ -913,6 +913,21 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     setTimeout(() => field.classList.remove('is-autofilled'), 1400);
   }
 
+  function getPreviewDialog() {
+    let dialog = document.querySelector('#nit-preview-dialog');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'nit-preview-dialog';
+      dialog.className = 'nit-preview-dialog';
+      dialog.setAttribute('aria-labelledby', 'nit-preview-dialog-title');
+      document.body.append(dialog);
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) dialog.close();
+      });
+    }
+    return dialog;
+  }
+
   function renderPreviewCard(found) {
     const isRues = found.kind === 'rues';
     const company = found.company || null;
@@ -923,9 +938,34 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
       ? (found.internalKind ? 'RUES · Confecámaras + CRM' : 'RUES · Confecámaras')
       : found.kind === 'opportunity' ? 'Oportunidad CRM' : 'Contacto comercial';
 
-    const card = document.createElement('div');
-    card.className = 'nit-preview-card';
-    card.setAttribute('data-nit-preview', '');
+    const dialog = getPreviewDialog();
+    result.replaceChildren();
+
+    const box = document.createElement('div');
+    box.className = 'nit-preview-box';
+    box.setAttribute('data-nit-preview', '');
+
+    const dialogHead = document.createElement('div');
+    dialogHead.className = 'nit-preview-dialog-head';
+    const dialogTitle = document.createElement('h2');
+    dialogTitle.id = 'nit-preview-dialog-title';
+    dialogTitle.textContent = 'Empresa encontrada';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'icon-btn';
+    closeBtn.setAttribute('aria-label', 'Cerrar');
+    closeBtn.append(createToastSvg('close'));
+    closeBtn.addEventListener('click', () => {
+      dialog.close();
+      button.focus();
+    });
+    dialogHead.append(dialogTitle, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'nit-preview-dialog-body';
+
+    const summary = document.createElement('div');
+    summary.className = 'nit-preview-summary';
 
     const head = document.createElement('div');
     head.className = 'nit-preview-head';
@@ -953,6 +993,7 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     const nameEl = document.createElement('strong');
     nameEl.className = 'nit-preview-name';
     nameEl.textContent = data.nombre || company?.razonSocial || 'Sin razón social';
+    summary.append(head, nameEl);
 
     const details = document.createElement('dl');
     details.className = 'nit-preview-grid';
@@ -976,16 +1017,14 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
 
     const hint = document.createElement('p');
     hint.className = 'nit-preview-hint';
-    hint.textContent = 'Pulsa aceptar para llenar los campos automáticamente. Luego podrás editar cualquier dato.';
+    hint.textContent = 'Pulsa aceptar para llenar automáticamente el DV, la razón social y el contacto principal. Todos los campos seguirán siendo editables.';
+
+    body.append(summary);
+    if (items.length) body.append(details);
+    body.append(hint);
 
     const actions = document.createElement('div');
     actions.className = 'nit-preview-actions';
-
-    const acceptBtn = document.createElement('button');
-    acceptBtn.type = 'button';
-    acceptBtn.className = 'nit-preview-accept';
-    acceptBtn.setAttribute('data-nit-accept', '');
-    acceptBtn.textContent = 'Aceptar y llenar campos';
 
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
@@ -993,13 +1032,17 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     dismissBtn.setAttribute('data-nit-dismiss', '');
     dismissBtn.textContent = 'Descartar';
 
+    const acceptBtn = document.createElement('button');
+    acceptBtn.type = 'button';
+    acceptBtn.className = 'nit-preview-accept';
+    acceptBtn.setAttribute('data-nit-accept', '');
+    acceptBtn.textContent = 'Aceptar y llenar campos';
+
     acceptBtn.addEventListener('click', () => {
-      const filled = [];
       if (dv && /^\d$/.test(dv)) {
         digit.value = dv;
         lastAutofill.set(digit, dv);
         flashField(digit);
-        filled.push(digit);
       }
       const fieldMap = {
         nombre_empresa: data.nombre || company?.razonSocial || '',
@@ -1013,17 +1056,18 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
         field.value = value;
         lastAutofill.set(field, value);
         flashField(field);
-        filled.push(field);
       }
+
+      dialog.close();
 
       const applied = document.createElement('span');
       applied.className = 'nit-preview-applied';
-      applied.textContent = `Datos aplicados desde ${sourceLabel}. Puedes editar cualquier campo antes de guardar.`;
+      applied.textContent = `Datos aplicados desde ${sourceLabel} (editables).`;
       result.replaceChildren(applied);
 
       window.CrmToast?.show({
         title: 'Datos cargados',
-        message: `${data.nombre || 'Empresa'} cargada desde ${sourceLabel}. Puedes editar los campos libremente.`,
+        message: `${data.nombre || 'Empresa'} cargada desde ${sourceLabel}. Puedes editar cualquier campo.`,
         variant: 'success',
         duration: 4500,
       });
@@ -1038,15 +1082,14 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     });
 
     dismissBtn.addEventListener('click', () => {
-      result.replaceChildren();
+      dialog.close();
       button.focus();
     });
 
-    actions.append(acceptBtn, dismissBtn);
-    card.append(head, nameEl);
-    if (items.length) card.append(details);
-    card.append(hint, actions);
-    result.replaceChildren(card);
+    actions.append(dismissBtn, acceptBtn);
+    box.append(dialogHead, body, actions);
+    dialog.replaceChildren(box);
+    if (!dialog.open) dialog.showModal();
     acceptBtn.focus({ preventScroll: true });
   }
 
@@ -3545,6 +3588,7 @@ if (sidebar && workspace) {
       pjaxCloseMobileSidebar();
       if (detailDrawer?.open) detailDrawer.close();
       if (confirmModal?.open) confirmModal.close();
+      document.querySelector('#nit-preview-dialog')?.close();
 
       teardownPage();
 
