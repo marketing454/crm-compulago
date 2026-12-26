@@ -792,7 +792,10 @@ class PortalController {
       if (result.kind === 'missing') return reply.code(404).send({ message: 'La cuenta ya no está disponible.' });
       if (result.kind === 'conflict') return reply.code(409).send({ message: 'El estado o el contacto principal cambió. Vuelve a abrir la cuenta.' });
       if (result.kind === 'contact-role-required') {
-        return reply.code(422).send({ code: 'APERTURA_CARGO_REQUERIDO', message: 'Selecciona el cargo del contacto para pasar la cuenta a Apertura.' });
+        return reply.code(422).send({
+          code: 'APERTURA_CARGO_REQUERIDO',
+          message: `Selecciona el cargo del contacto para pasar la cuenta a ${result.stageLabel}.`,
+        });
       }
       return reply.send(result.account);
     } catch (error) {
@@ -830,9 +833,10 @@ class PortalController {
       return reply.code(422).send({ message: error.message });
     }
     if (typeof result === 'object' && 'contact' in result) {
+      const stageLabel = status === 'REACTIVACIÓN' ? 'Reactivación' : 'Apertura';
       return reply.code(422).send({
         code: 'APERTURA_CONTACTO_REQUERIDO',
-        message: 'Completa el contacto antes de mover la cuenta a Apertura.',
+        message: `Completa el contacto antes de mover la cuenta a ${stageLabel}.`,
         contact: result.contact,
       });
     }

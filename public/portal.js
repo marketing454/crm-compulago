@@ -408,7 +408,7 @@ if (editableBoard) {
           fields: ['contacto_nombre', 'contacto_telefono', 'contacto_correo', 'contacto_cargo'],
           code: 'APERTURA_CONTACTO_REQUERIDO',
           payloadKey: 'contact',
-          matches: (source, destination) => source === 'NUEVO' && destination === 'APERTURA',
+          matches: (source, destination) => source === 'NUEVO' && (destination === 'APERTURA' || destination === 'REACTIVACIÓN'),
         },
       ];
   const undoStack = [];
@@ -1205,7 +1205,7 @@ function connectPipelineEditor(board, dialog, refreshPipeline) {
   }
 
   form.elements.tipo_cuenta.addEventListener('change', () => {
-    if (form.elements.tipo_cuenta.value !== 'APERTURA') toggleRole(false);
+    if (!['APERTURA', 'REACTIVACIÓN'].includes(form.elements.tipo_cuenta.value)) toggleRole(false);
   });
   for (const button of dismiss) button.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', (event) => {

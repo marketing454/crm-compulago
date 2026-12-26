@@ -701,15 +701,15 @@ function accountOpeningDialog() {
   return `<dialog id="account-opening" class="pipeline-transition-dialog" aria-labelledby="account-opening-title" aria-describedby="account-opening-description">
     <form>
       <div class="account-opening-head">
-        <h2 id="account-opening-title">Campos adicionales para la fase Apertura</h2>
+        <h2 id="account-opening-title">Campos adicionales para la fase <span data-move-dest-text>Apertura</span></h2>
         <button type="button" class="icon-btn" data-move-cancel aria-label="Cerrar">${icon('X')}</button>
       </div>
       <div class="account-opening-body">
         <div class="account-opening-preview">
           <div class="account-opening-account">${icon('Building2')}<strong data-move-title></strong></div>
-          <div class="account-opening-preview-meta"><span>Nuevo</span>${icon('ArrowRight')}<span>Apertura</span><b data-move-nit hidden></b></div>
+          <div class="account-opening-preview-meta"><span>Nuevo</span>${icon('ArrowRight')}<span data-move-dest-label>Apertura</span><b data-move-nit hidden></b></div>
         </div>
-        <p id="account-opening-description">Registra los datos del contacto para mover esta cuenta a Apertura.</p>
+        <p id="account-opening-description">Registra los datos del contacto para mover esta cuenta a <span data-move-dest-text>Apertura</span>.</p>
         <p class="account-opening-error" data-move-error role="alert" hidden></p>
         <label><span>Nombre del contacto <span class="required-indicator" aria-hidden="true">*</span></span>
           <input name="contacto_nombre" required maxlength="150" autocomplete="section-empresa name" placeholder="Nombre del contacto" autofocus></label>

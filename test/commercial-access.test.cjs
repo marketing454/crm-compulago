@@ -142,10 +142,12 @@ test('los movimientos conservan el alcance por autor y validan Apertura en el se
       if (sql.startsWith('SELECT estado')) return [team || params[0] === 30 ? [{ estado: 'ES' }] : []];
       return [{}];
     } });
-    const moveAccount = (id, form = {}) => store.moveAccountStatus(user, id, 'NUEVO', 'APERTURA', '127.0.0.1', form);
+    const moveAccount = (id, form = {}, dest = 'APERTURA') => store.moveAccountStatus(user, id, 'NUEVO', dest, '127.0.0.1', form);
     const moveOpportunity = (id) => store.moveOpportunity(user, id, 'ES', 'POC', '127.0.0.1');
     assert.deepEqual(await moveAccount(30), { contact: { nombre: '', telefono: '', correo: '', cargo: '' } });
+    assert.deepEqual(await moveAccount(30, {}, 'REACTIVACIÓN'), { contact: { nombre: '', telefono: '', correo: '', cargo: '' } });
     assert.equal(await moveAccount(30, { contacto_nombre: 'Ana', contacto_telefono: '3001234567', contacto_cargo: 'GERENCIA' }), 'saved');
+    assert.equal(await moveAccount(30, { contacto_nombre: 'Ana', contacto_telefono: '3001234567', contacto_cargo: 'GERENCIA' }, 'REACTIVACIÓN'), 'saved');
     assert.equal(await moveOpportunity(30), 'saved');
     assert.equal(await moveOpportunity(31), team ? 'saved' : 'missing');
     assert.equal(await moveAccount(31, { contacto_nombre: 'Ana', contacto_telefono: '3001234567', contacto_cargo: 'GERENCIA' }), team ? 'saved' : 'missing');

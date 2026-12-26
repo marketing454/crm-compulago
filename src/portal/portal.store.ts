@@ -365,17 +365,18 @@ export class PortalStore implements OnApplicationShutdown {
       const changeContact = name !== (primary?.nombre ?? '') || phone !== (primary?.telefono ?? '') ||
         email !== (primary?.correo ?? '') || Boolean(role && role !== primary?.cargo);
       const validPrimary = Boolean(name && validContactPhone(phone));
-      const opening = current === 'NUEVO' && status === 'APERTURA';
+      const requiresContact = current === 'NUEVO' && (status === 'APERTURA' || status === 'REACTIVACIÓN');
+      const stageLabel = status === 'REACTIVACIÓN' ? 'Reactivación' : 'Apertura';
       const anotherContact = otherContacts.some((contact) => String(contact.nombre ?? '').trim() && validContactPhone(String(contact.telefono ?? '')));
       const existingContact = anotherContact || (primary?.nombre?.trim() && validContactPhone(primary.telefono ?? ''));
-      if (opening && !validPrimary && !anotherContact) {
-        throw new OperationError('Completa el nombre y el teléfono del contacto para pasar la cuenta a Apertura.');
+      if (requiresContact && !validPrimary && !anotherContact) {
+        throw new OperationError(`Completa el nombre y el teléfono del contacto para pasar la cuenta a ${stageLabel}.`);
       }
       if (phone && phone !== (primary?.telefono ?? '') && !validContactPhone(phone)) {
         throw new OperationError('Ingresa un teléfono válido para el contacto.');
       }
-      if (opening && !existingContact && !(role || contactRoles.includes(primary?.cargo))) {
-        return { kind: 'contact-role-required' } as const;
+      if (requiresContact && !existingContact && !(role || contactRoles.includes(primary?.cargo))) {
+        return { kind: 'contact-role-required', stageLabel } as const;
       }
 
       const nextNit = document?.formatted ?? (nit || null);
@@ -433,7 +434,7 @@ export class PortalStore implements OnApplicationShutdown {
         }, ip);
       }
 
-      if (current === 'NUEVO' && status === 'APERTURA') {
+      if (current === 'NUEVO' && (status === 'APERTURA' || status === 'REACTIVACIÓN')) {
         const [contacts] = await db.execute<RowDataPacket[]>(
           'SELECT id,nombre,telefono,correo,cargo FROM cuenta_contactos WHERE cuenta_id=? ORDER BY id FOR UPDATE',
           [accountId],
