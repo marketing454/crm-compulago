@@ -2,6 +2,7 @@ import { commercialGoalForm, contactPage, corporateAssignmentOptions, forecastOp
 import { activityIcs, calendarMonthGrid, calendarWeekRange, isActivityPriority, isActivityStatus, isActivityType } from './calendar';
 import { calendarActivitiesPage, calendarAgendaPage } from './calendar-views';
 import { accountDocument, duplicateAccountDocument, invalidAccountDocument, invalidAccountDocumentFields, isDuplicateAccountDocument } from './accounts';
+import { dianVerificationDigit, lookupColombiaCompanyByNit } from './rues';
 import { OperationError } from './operations';
 import { isPlpHibernating, isPlpOperation, plpSections } from '../loyalty/plp-access';
 import { isOpportunityGroup, isOpportunityWorkflowStage, opportunityAge, opportunityGroups, opportunityProbability, opportunityStateLabel, opportunityStates, opportunityToday, validOpportunityDate } from './opportunities';
@@ -1101,9 +1102,54 @@ class PortalController {
     reply.header('Cache-Control', 'private, no-store');
     const document = accountDocument(form?.tax_id, form?.tax_id_dv);
     if (!document) return reply.code(400).send({ message: invalidAccountDocumentFields });
+    const calculatedDv = dianVerificationDigit(document.key);
     const result = await this.store.lookupAccountDocument(user, document.key);
     if (result.kind === 'restricted') return reply.code(409).send({ kind: 'restricted', message: duplicateAccountDocument });
-    return reply.send(result);
+    if (result.kind === 'account') {
+      const editingId = /^\d+$/.test(String(form?.id ?? '')) ? Number(form?.id) : 0;
+      if (!editingId || editingId !== Number(result.id)) {
+        return reply.send({ ...result, calculatedDv });
+      }
+    }
+
+    const rues = await lookupColombiaCompanyByNit(document.key);
+    if (rues.company) {
+      const internalData = result.kind === 'opportunity' || result.kind === 'lead'
+        ? (result.data as Record<string, unknown>)
+        : undefined;
+      return reply.send({
+        kind: 'rues',
+        document: {
+          key: rues.company.nit,
+          verificationDigit: rues.company.dv,
+          formatted: rues.company.dv ? `${rues.company.nit}-${rues.company.dv}` : rues.company.nit,
+        },
+        calculatedDv,
+        company: rues.company,
+        data: {
+          nombre: rues.company.razonSocial,
+          contacto: String(internalData?.contacto ?? '').trim() || rues.company.representanteLegal,
+          telefono: String(internalData?.telefono ?? '').trim(),
+          correo: String(internalData?.correo ?? '').trim(),
+        },
+        internalKind: result.kind === 'opportunity' || result.kind === 'lead' ? result.kind : undefined,
+      });
+    }
+
+    if (result.kind === 'opportunity' || result.kind === 'lead') {
+      return reply.send({ ...result, calculatedDv });
+    }
+    if (result.kind === 'account') {
+      return reply.send({ ...result, calculatedDv, externalUnavailable: rues.unavailable });
+    }
+    return reply.send({
+      kind: 'none',
+      calculatedDv,
+      externalUnavailable: rues.unavailable,
+      message: rues.unavailable
+        ? 'No se pudo consultar el registro RUES en este momento. Puedes ingresar los datos manualmente.'
+        : 'No se encontró registro mercantil en RUES para este documento. Puedes completar la cuenta manualmente.',
+    });
   }
 
   @Post('/portal/clientes/alta-rapida')

@@ -905,6 +905,151 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     result.replaceChildren();
   }
 
+  function flashField(field) {
+    if (!field) return;
+    field.classList.remove('is-autofilled');
+    void field.offsetWidth;
+    field.classList.add('is-autofilled');
+    setTimeout(() => field.classList.remove('is-autofilled'), 1400);
+  }
+
+  function renderPreviewCard(found) {
+    const isRues = found.kind === 'rues';
+    const company = found.company || null;
+    const data = found.data || {};
+    const dv = found.document?.verificationDigit || found.calculatedDv || '';
+    const nitDisplay = (found.document?.key || taxId.value.trim()) + (dv ? '-' + dv : '');
+    const sourceLabel = isRues
+      ? (found.internalKind ? 'RUES · Confecámaras + CRM' : 'RUES · Confecámaras')
+      : found.kind === 'opportunity' ? 'Oportunidad CRM' : 'Contacto comercial';
+
+    const card = document.createElement('div');
+    card.className = 'nit-preview-card';
+    card.setAttribute('data-nit-preview', '');
+
+    const head = document.createElement('div');
+    head.className = 'nit-preview-head';
+
+    const badges = document.createElement('div');
+    badges.className = 'nit-preview-badges';
+    const srcBadge = document.createElement('span');
+    srcBadge.className = 'nit-preview-source';
+    srcBadge.textContent = sourceLabel;
+    badges.append(srcBadge);
+
+    if (company?.estadoMatricula) {
+      const stBadge = document.createElement('span');
+      const isActive = company.estadoMatricula.includes('ACTIV');
+      stBadge.className = 'nit-preview-status ' + (isActive ? 'is-active' : 'is-inactive');
+      stBadge.textContent = 'Matrícula ' + company.estadoMatricula;
+      badges.append(stBadge);
+    }
+
+    const nitTag = document.createElement('span');
+    nitTag.className = 'nit-preview-nit';
+    nitTag.textContent = 'NIT ' + nitDisplay;
+    head.append(badges, nitTag);
+
+    const nameEl = document.createElement('strong');
+    nameEl.className = 'nit-preview-name';
+    nameEl.textContent = data.nombre || company?.razonSocial || 'Sin razón social';
+
+    const details = document.createElement('dl');
+    details.className = 'nit-preview-grid';
+    const items = [
+      [isRues && !found.internalKind ? 'Representante legal' : 'Contacto', data.contacto],
+      ['Teléfono', data.telefono],
+      ['Correo', data.correo],
+      ['Cámara de comercio', company?.camaraComercio],
+      ['Organización', company?.organizacionJuridica],
+      ['CIIU / Renovación', [company?.ciiuPrincipal ? 'CIIU ' + company.ciiuPrincipal : '', company?.ultimoAnoRenovado ? 'Renovado ' + company.ultimoAnoRenovado : ''].filter(Boolean).join(' · ')],
+    ].filter(([, v]) => Boolean(v));
+    for (const [label, val] of items) {
+      const wrap = document.createElement('div');
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = String(val);
+      wrap.append(dt, dd);
+      details.append(wrap);
+    }
+
+    const hint = document.createElement('p');
+    hint.className = 'nit-preview-hint';
+    hint.textContent = 'Pulsa aceptar para llenar los campos automáticamente. Luego podrás editar cualquier dato.';
+
+    const actions = document.createElement('div');
+    actions.className = 'nit-preview-actions';
+
+    const acceptBtn = document.createElement('button');
+    acceptBtn.type = 'button';
+    acceptBtn.className = 'nit-preview-accept';
+    acceptBtn.setAttribute('data-nit-accept', '');
+    acceptBtn.textContent = 'Aceptar y llenar campos';
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'btn secondary nit-preview-dismiss';
+    dismissBtn.setAttribute('data-nit-dismiss', '');
+    dismissBtn.textContent = 'Descartar';
+
+    acceptBtn.addEventListener('click', () => {
+      const filled = [];
+      if (dv && /^\d$/.test(dv)) {
+        digit.value = dv;
+        lastAutofill.set(digit, dv);
+        flashField(digit);
+        filled.push(digit);
+      }
+      const fieldMap = {
+        nombre_empresa: data.nombre || company?.razonSocial || '',
+        contacto_nombre: data.contacto || '',
+        contacto_telefono: data.telefono || '',
+        contacto_correo: data.correo || '',
+      };
+      for (const [name, value] of Object.entries(fieldMap)) {
+        const field = form.elements.namedItem(name);
+        if (!field || !value) continue;
+        field.value = value;
+        lastAutofill.set(field, value);
+        flashField(field);
+        filled.push(field);
+      }
+
+      const applied = document.createElement('span');
+      applied.className = 'nit-preview-applied';
+      applied.textContent = `Datos aplicados desde ${sourceLabel}. Puedes editar cualquier campo antes de guardar.`;
+      result.replaceChildren(applied);
+
+      window.CrmToast?.show({
+        title: 'Datos cargados',
+        message: `${data.nombre || 'Empresa'} cargada desde ${sourceLabel}. Puedes editar los campos libremente.`,
+        variant: 'success',
+        duration: 4500,
+      });
+
+      const phoneField = form.elements.namedItem('contacto_telefono');
+      const nameField = form.elements.namedItem('nombre_empresa');
+      if (phoneField && !phoneField.value.trim()) {
+        phoneField.focus({ preventScroll: true });
+      } else if (nameField) {
+        nameField.focus({ preventScroll: true });
+      }
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      result.replaceChildren();
+      button.focus();
+    });
+
+    actions.append(acceptBtn, dismissBtn);
+    card.append(head, nameEl);
+    if (items.length) card.append(details);
+    card.append(hint, actions);
+    result.replaceChildren(card);
+    acceptBtn.focus({ preventScroll: true });
+  }
+
   taxId.addEventListener('input', () => {
     resetLookup();
     for (const [field, value] of lastAutofill) {
@@ -923,22 +1068,23 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
     const current = new AbortController();
     request = current;
     button.disabled = true;
-    result.textContent = 'Consultando el ID / NIT…';
+    result.textContent = 'Consultando CRM y registro oficial RUES / DIAN…';
     try {
       const response = await fetch('/portal/clientes/consultar-documento', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tax_id: taxId.value, tax_id_dv: digit.value, csrf: form.elements.namedItem('csrf').value }),
+        body: JSON.stringify({
+          tax_id: taxId.value,
+          tax_id_dv: digit.value,
+          id: form.elements.namedItem('id')?.value || '',
+          csrf: form.elements.namedItem('csrf').value,
+        }),
         signal: current.signal,
       });
       if (request !== current) return;
       if (!response.ok && ![400, 409].includes(response.status)) throw new Error('No se pudo consultar el documento.');
       const found = await response.json();
       if (request !== current) return;
-      if (!digit.value && /^\d$/.test(found.document?.verificationDigit ?? '')) {
-        digit.value = found.document.verificationDigit;
-        lastAutofill.set(digit, digit.value);
-      }
 
       if (found.kind === 'restricted') {
         taxId.setCustomValidity(found.message);
@@ -946,6 +1092,10 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
       } else if (found.kind === 'account' && Number(found.id) === Number(form.elements.namedItem('id')?.value)) {
         result.textContent = 'Este ID / NIT pertenece a esta cuenta.';
       } else if (found.kind === 'account') {
+        if (!digit.value && /^\d$/.test(found.document?.verificationDigit ?? '')) {
+          digit.value = found.document.verificationDigit;
+          lastAutofill.set(digit, digit.value);
+        }
         taxId.setCustomValidity('Ya existe una cuenta con este ID o NIT.');
         const existing = document.createElement(selectExistingAccount ? 'button' : 'a');
         if (selectExistingAccount) {
@@ -958,24 +1108,26 @@ function connectAccountDocument(documentLookup, selectExistingAccount) {
           existing.textContent = 'Abrir cuenta';
         }
         result.replaceChildren('Ya existe una cuenta con este ID / NIT: ' + found.name + '.', existing);
-      } else if (found.kind === 'opportunity' || found.kind === 'lead') {
-        const fields = {
-          nombre_empresa: found.data.nombre,
-          contacto_nombre: found.data.contacto,
-          contacto_telefono: found.data.telefono,
-          contacto_correo: found.data.correo,
-        };
-        for (const [name, value] of Object.entries(fields)) {
-          const field = form.elements.namedItem(name);
-          if (!field.value.trim() && value) {
-            field.value = value;
-            lastAutofill.set(field, field.value);
-          }
-        }
-        result.textContent = 'Datos encontrados en ' +
-          (found.kind === 'opportunity' ? 'una oportunidad' : 'un registro de contacto comercial') + '. Revísalos antes de guardar.';
+      } else if (found.kind === 'rues' || found.kind === 'opportunity' || found.kind === 'lead') {
+        renderPreviewCard(found);
       } else {
-        result.textContent = found.message ?? 'No hay datos previos para este documento. Completa la cuenta.';
+        const msg = found.message ?? 'No hay datos previos para este documento. Completa la cuenta manualmente.';
+        if (/^\d$/.test(found.calculatedDv ?? '') && digit.value !== found.calculatedDv) {
+          const dvBtn = document.createElement('button');
+          dvBtn.type = 'button';
+          dvBtn.className = 'btn secondary nit-dv-btn';
+          dvBtn.setAttribute('data-nit-apply-dv', found.calculatedDv);
+          dvBtn.textContent = 'Usar DV DIAN: ' + found.calculatedDv;
+          dvBtn.addEventListener('click', () => {
+            digit.value = found.calculatedDv;
+            lastAutofill.set(digit, found.calculatedDv);
+            flashField(digit);
+            result.textContent = 'DV DIAN ' + found.calculatedDv + ' aplicado. Completa los demás campos.';
+          });
+          result.replaceChildren(msg, dvBtn);
+        } else {
+          result.textContent = msg;
+        }
       }
     } catch {
       if (request === current) result.textContent = 'No se pudo consultar el documento. Intenta de nuevo.';
