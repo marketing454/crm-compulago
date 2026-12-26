@@ -326,43 +326,48 @@ export function calendarAgendaPage(
 
   return `<div class="cal-page" data-calendar-page="agenda">
     <div class="cal-header">
-      <div class="cal-title-block">
-        <div class="cal-title-row">
+      <div class="cal-top-bar">
+        <div class="cal-title-block">
           <h1>Agenda comercial</h1>
-          ${calendarSubNav(user, 'agenda')}
+          <p>${pendingCount} ${pendingCount === 1 ? 'actividad pendiente' : 'actividades pendientes'}${overdueCount ? ` · <span class="cal-overdue-inline">${overdueCount} ${overdueCount === 1 ? 'vencida' : 'vencidas'}</span>` : ''}${milestones.length ? ` · ${milestones.length} ${milestones.length === 1 ? 'cierre de Forecast' : 'cierres de Forecast'}` : ''}</p>
         </div>
-        <p>${pendingCount} ${pendingCount === 1 ? 'actividad pendiente' : 'actividades pendientes'}${overdueCount ? ` · <span class="cal-overdue-inline">${overdueCount} ${overdueCount === 1 ? 'vencida' : 'vencidas'}</span>` : ''}${milestones.length ? ` · ${milestones.length} ${milestones.length === 1 ? 'cierre de Forecast' : 'cierres de Forecast'}` : ''}</p>
+        ${calendarSubNav(user, 'agenda')}
       </div>
       <div class="cal-toolbar">
-        <div class="cal-nav-group" role="group" aria-label="Navegación de fecha">
-          <a class="cal-icon-btn" href="${e(prevHref)}" aria-label="Período anterior">${icon('ChevronLeft')}</a>
-          <a class="cal-today-btn" href="${e(todayHref)}">Hoy</a>
-          <a class="cal-icon-btn" href="${e(nextHref)}" aria-label="Período siguiente">${icon('ChevronRight')}</a>
+        <div class="cal-toolbar-left">
+          <div class="cal-nav-group" role="group" aria-label="Navegación de fecha">
+            <a class="cal-icon-btn" href="${e(prevHref)}" aria-label="${view === 'semana' ? 'Semana anterior' : 'Mes anterior'}" data-cal-tip="${view === 'semana' ? 'Semana anterior' : 'Mes anterior'}">${icon('ChevronLeft')}</a>
+            <a class="cal-today-btn" href="${e(todayHref)}" data-cal-tip="Ir a hoy">Hoy</a>
+            <a class="cal-icon-btn" href="${e(nextHref)}" aria-label="${view === 'semana' ? 'Semana siguiente' : 'Mes siguiente'}" data-cal-tip="${view === 'semana' ? 'Semana siguiente' : 'Mes siguiente'}">${icon('ChevronRight')}</a>
+          </div>
+          <strong class="cal-period-label">${e(periodTitle)}</strong>
         </div>
-        <strong class="cal-period-label">${e(periodTitle)}</strong>
-        <div class="cal-view-switch" role="group" aria-label="Cambiar vista">
-          <a href="${e(agendaUrl({ vista: 'mes', mes: (view === 'semana' ? anchorDate.slice(0, 7) : monthKey) }))}"${view === 'mes' ? ' aria-current="page"' : ''}>Mes</a>
-          <a href="${e(agendaUrl({ vista: 'semana', fecha: selectedDate }))}"${view === 'semana' ? ' aria-current="page"' : ''}>Semana</a>
+        <div class="cal-toolbar-right">
+          <div class="cal-view-switch" role="group" aria-label="Cambiar vista">
+            <a class="cal-tool-icon" href="${e(agendaUrl({ vista: 'mes', mes: (view === 'semana' ? anchorDate.slice(0, 7) : monthKey) }))}"${view === 'mes' ? ' aria-current="page"' : ''} aria-label="Vista mensual" data-cal-tip="Vista mensual">${icon('CalendarDays')}</a>
+            <a class="cal-tool-icon" href="${e(agendaUrl({ vista: 'semana', fecha: selectedDate }))}"${view === 'semana' ? ' aria-current="page"' : ''} aria-label="Vista semanal" data-cal-tip="Vista semanal">${icon('Columns3')}</a>
+          </div>
+          <div class="cal-layers" role="group" aria-label="Capas visibles">
+            <button type="button" class="cal-layer-icon is-on" data-cal-toggle-layer="activities" aria-pressed="true" aria-label="Mostrar u ocultar actividades" data-cal-tip="Actividades">${icon('CheckSquare')}</button>
+            <button type="button" class="cal-layer-icon is-on" data-cal-toggle-layer="milestones" aria-pressed="true" aria-label="Mostrar u ocultar cierres de Forecast" data-cal-tip="Cierres de Forecast">${icon('Target')}</button>
+          </div>
+          <details class="pipeline-filters cal-filter-popover${activeFilterCount ? ' has-filters' : ''}" data-pipeline-popover>
+            <summary class="cal-filter-icon-btn" aria-label="Filtros${activeFilterCount ? ` (${activeFilterCount} activos)` : ''}" data-cal-tip="Filtros">${icon('SlidersHorizontal')}${activeFilterCount ? `<span class="cal-filter-badge">${activeFilterCount}</span>` : ''}</summary>
+            <form class="pipeline-filter-panel" method="get" action="/app/calendario">
+              <input type="hidden" name="vista" value="${view}">
+              ${view === 'semana' ? `<input type="hidden" name="fecha" value="${e(anchorDate)}">` : `<input type="hidden" name="mes" value="${e(monthKey)}">`}
+              <label>Tipo<select name="tipo"><option value="">Todos</option>${Object.entries(activityTypes).map(([k, m]) => `<option value="${k}"${filters.tipo === k ? ' selected' : ''}>${m.label}</option>`).join('')}</select></label>
+              <label>Estado<select name="estado"><option value="">Todos</option>${Object.entries(activityStatuses).map(([k, m]) => `<option value="${k}"${filters.estado === k ? ' selected' : ''}>${m.label}</option>`).join('')}</select></label>
+              ${team ? `<label>Responsable<select name="responsable"><option value="">Todo el equipo</option>${advisors.map((a) => `<option value="${Number(a.id)}"${filters.responsable === Number(a.id) ? ' selected' : ''}>${e(a.nombre)}</option>`).join('')}</select></label>` : ''}
+              <div class="cal-filter-actions">
+                <button type="submit" class="pipeline-tool pipeline-primary-btn">Aplicar</button>
+                <a class="pipeline-tool" href="/app/calendario?vista=${view}">Limpiar</a>
+              </div>
+            </form>
+          </details>
+          <span class="cal-toolbar-sep" aria-hidden="true"></span>
+          <button type="button" class="pipeline-tool pipeline-primary-btn cal-cta-btn" data-open-activity-modal aria-haspopup="dialog" aria-controls="activity-modal">${icon('Plus')}Nueva actividad</button>
         </div>
-        <div class="cal-layers" role="group" aria-label="Capas visibles">
-          <button type="button" class="cal-layer-pill is-on" data-cal-toggle-layer="activities" aria-pressed="true">Actividades</button>
-          <button type="button" class="cal-layer-pill is-on" data-cal-toggle-layer="milestones" aria-pressed="true">Cierres Forecast</button>
-        </div>
-        <details class="pipeline-filters${activeFilterCount ? ' has-filters' : ''}" data-pipeline-popover>
-          <summary class="pipeline-tool">${icon('SlidersHorizontal')}Filtros${activeFilterCount ? ` (${activeFilterCount})` : ''}</summary>
-          <form class="pipeline-filter-panel" method="get" action="/app/calendario">
-            <input type="hidden" name="vista" value="${view}">
-            ${view === 'semana' ? `<input type="hidden" name="fecha" value="${e(anchorDate)}">` : `<input type="hidden" name="mes" value="${e(monthKey)}">`}
-            <label>Tipo<select name="tipo"><option value="">Todos</option>${Object.entries(activityTypes).map(([k, m]) => `<option value="${k}"${filters.tipo === k ? ' selected' : ''}>${m.label}</option>`).join('')}</select></label>
-            <label>Estado<select name="estado"><option value="">Todos</option>${Object.entries(activityStatuses).map(([k, m]) => `<option value="${k}"${filters.estado === k ? ' selected' : ''}>${m.label}</option>`).join('')}</select></label>
-            ${team ? `<label>Responsable<select name="responsable"><option value="">Todo el equipo</option>${advisors.map((a) => `<option value="${Number(a.id)}"${filters.responsable === Number(a.id) ? ' selected' : ''}>${e(a.nombre)}</option>`).join('')}</select></label>` : ''}
-            <div class="cal-filter-actions">
-              <button type="submit" class="pipeline-tool pipeline-primary-btn">Aplicar</button>
-              <a class="pipeline-tool" href="/app/calendario?vista=${view}">Limpiar</a>
-            </div>
-          </form>
-        </details>
-        <button type="button" class="pipeline-tool pipeline-primary-btn" data-open-activity-modal aria-haspopup="dialog" aria-controls="activity-modal">${icon('Plus')}Nueva actividad</button>
       </div>
     </div>
 
@@ -376,7 +381,6 @@ export function calendarAgendaPage(
             <small>Agenda del día</small>
             <h2 data-day-panel-title>${e(formatDisplayDate(selectedDate))}</h2>
           </div>
-          <button type="button" class="cal-panel-add" data-add-selected-day title="Agendar en este día">${icon('Plus')}Agendar</button>
         </div>
         <div class="cal-day-panel-body" data-day-panel-body></div>
       </section>
@@ -521,15 +525,15 @@ export function calendarActivitiesPage(
 
   return `<div class="cal-page" data-calendar-page="activities">
     <div class="cal-header">
-      <div class="cal-title-block">
-        <div class="cal-title-row">
+      <div class="cal-top-bar">
+        <div class="cal-title-block">
           <h1>Actividades</h1>
-          ${calendarSubNav(user, 'actividades')}
+          <p>Seguimiento operativo de reuniones, llamadas, visitas y tareas comerciales.</p>
         </div>
-        <p>Seguimiento operativo de reuniones, llamadas, visitas y tareas comerciales.</p>
-      </div>
-      <div class="cal-toolbar">
-        <button type="button" class="pipeline-tool pipeline-primary-btn" data-open-activity-modal aria-haspopup="dialog" aria-controls="activity-modal">${icon('Plus')}Nueva actividad</button>
+        <div class="cal-toolbar-right">
+          ${calendarSubNav(user, 'actividades')}
+          <button type="button" class="pipeline-tool pipeline-primary-btn cal-cta-btn" data-open-activity-modal aria-haspopup="dialog" aria-controls="activity-modal">${icon('Plus')}Nueva actividad</button>
+        </div>
       </div>
     </div>
 
