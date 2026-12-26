@@ -188,19 +188,38 @@ test('el registro comparte la portada del ingreso y ofrece los cuatro perfiles d
 test('Cuentas muestra solo las columnas comerciales y el borrado depende de una selección', async () => {
   const admin = { id: 2, rol: 'ADMIN', nombre: 'Admin' };
   const accounts = [
-    { _id: 4, _cliente: 4, NIT: '900123456', Cuenta: 'Demo', Empresa: 'Demo S.A.S.', 'Estado de cuenta': 'NUEVO', Tipo: 'PyME', Segmento: 'SALUD', Agente: 'Ana' },
+    { _id: 4, _cliente: 4, _agente: 9, NIT: '900123456', Cuenta: 'Demo', Empresa: 'Demo S.A.S.', 'Estado de cuenta': 'NUEVO', Tipo: 'PyME', Segmento: 'SALUD', Agente: 'Ana' },
+    { _id: 5, _cliente: 5, _agente: null, NIT: '900654321', Cuenta: 'SinExec', Empresa: 'SinExec S.A.S.', 'Estado de cuenta': 'APERTURA', Tipo: 'ESI', Segmento: 'INDUSTRIA', Agente: null },
   ];
   const html = await modulePage({}, admin, 'clientes', 'Cuentas', accounts, 'tok', {}, 'cuenta=Demo');
   const header = html.match(/<thead><tr>(.*?)<\/tr><\/thead>/s)[1];
   assert.deepEqual([...header.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(([, label]) => label), [
-    'NIT', 'Razón social / Nombre', 'Estado', 'Tipo', 'Segmento',
+    'NIT', 'Razón social / Nombre', 'Estado', 'Ejecutivo', 'Tipo', 'Segmento',
   ]);
+  assert.match(html, /href="\/portal\/clientes\?agente=9">Ana<\/a>/);
+  assert.match(html, /Sin asignar/);
   assert.match(html, /href="\/clientes\/4">.*Demo S\.A\.S\./);
   assert.match(html, /id="accounts-delete" method="post" action="\/portal\/clientes\?cuenta=Demo"/);
   assert.match(html, /name="action" value="borrar_seleccion" hidden data-accounts-delete/);
   assert.match(html, /form="accounts-delete" name="cuentas" value="4"/);
   assert.match(html, /name="cuenta" value="Demo"/);
   assert.doesNotMatch(html, /Exportar CSV|Buscar en la tabla|value="eliminar"/);
+
+  for (const perfil_corporativo of ['JEFE', 'LIDER_CORPORATIVO']) {
+    const leaderHtml = await modulePage({}, { id: 6, rol: 'SOPORTE', perfil_corporativo, nombre: 'Líder' }, 'clientes', 'Cuentas', accounts, 'tok', {});
+    const leaderHead = leaderHtml.match(/<thead><tr>(.*?)<\/tr><\/thead>/s)[1];
+    assert.deepEqual([...leaderHead.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(([, label]) => label), [
+      'NIT', 'Razón social / Nombre', 'Estado', 'Ejecutivo', 'Tipo', 'Segmento',
+    ]);
+  }
+
+  for (const perfil_corporativo of ['EJECUTIVO_CORP', 'EJECUTIVO_B2B_STORE', null]) {
+    const execHtml = await modulePage({}, { id: 3, rol: 'SOPORTE', perfil_corporativo, nombre: 'Exec' }, 'clientes', 'Mis cuentas', accounts, 'tok', {});
+    const execHead = execHtml.match(/<thead><tr>(.*?)<\/tr><\/thead>/s)[1];
+    assert.deepEqual([...execHead.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(([, label]) => label), [
+      'NIT', 'Razón social / Nombre', 'Estado', 'Tipo', 'Segmento',
+    ]);
+  }
   const support = await modulePage({}, { id: 3, rol: 'SOPORTE' }, 'clientes', 'Mis cuentas', accounts, 'tok', {});
   assert.doesNotMatch(support, /data-accounts-delete|data-select-account/);
 });

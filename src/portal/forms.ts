@@ -621,7 +621,10 @@ export async function modulePage(
         <button class="danger" type="submit" name="action" value="borrar_seleccion" hidden data-accounts-delete data-confirm="¿Borrar las cuentas seleccionadas?" data-confirm-title="Borrar cuentas">${icon('Trash2')}Borrar</button>
       </form>` : ''}
     </div>`;
-    return records(title, rows, toolbar, actions, admin, key, { calendarQuickActions: canScheduleActivity }) + (await modalHtml);
+    return records(title, rows, toolbar, actions, admin, key, {
+      calendarQuickActions: canScheduleActivity,
+      showAccountExecutive: canViewCommercialTeam(user),
+    }) + (await modalHtml);
   }
   const back = `<a href="${path}">← ${e(title)}</a>`;
   const form = (heading: string, fields: string, buttons: string) => {

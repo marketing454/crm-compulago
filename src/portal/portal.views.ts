@@ -1562,18 +1562,29 @@ export function records(
   actions: (row: Record<string, unknown>) => string,
   admin: boolean,
   key = '',
-  options: { calendarQuickActions?: boolean } = {},
+  options: { calendarQuickActions?: boolean; showAccountExecutive?: boolean } = {},
 ) {
   const accounts = key === 'clientes';
   const opportunities = key === 'oportunidades';
+  const showAccountExecutive = Boolean(accounts && options.showAccountExecutive);
   const selectAccounts = accounts && admin;
   const allKeys = Object.keys(rows[0] ?? {}).filter((k) => !k.startsWith('_'));
   const preferred = compactColumns[key];
   const visibleKeys = preferred
     ? preferred.filter((k) => allKeys.includes(k))
     : allKeys;
-  const keys = accounts || opportunities ? compactColumns[key] : visibleKeys.length ? visibleKeys : allKeys;
-  const labels = accounts ? ['NIT', 'Razón social / Nombre', 'Estado', 'Tipo', 'Segmento'] : keys;
+  const keys = accounts
+    ? (showAccountExecutive
+        ? ['NIT', 'Cuenta', 'Estado de cuenta', 'Agente', 'Tipo', 'Segmento']
+        : compactColumns.clientes)
+    : opportunities
+      ? compactColumns[key]
+      : visibleKeys.length ? visibleKeys : allKeys;
+  const labels = accounts
+    ? (showAccountExecutive
+        ? ['NIT', 'Razón social / Nombre', 'Estado', 'Ejecutivo', 'Tipo', 'Segmento']
+        : ['NIT', 'Razón social / Nombre', 'Estado', 'Tipo', 'Segmento'])
+    : keys;
   const editable = rows.some((row) => actions(row));
   const actionsColumn = editable && !accounts && !opportunities;
 
@@ -1597,6 +1608,10 @@ export function records(
     if (accounts && k === 'Cuenta') {
       const name = String(row.Empresa || raw || row.Cliente || '—');
       return `<a class="acct-cell" href="/clientes/${Number(row._cliente ?? row._id)}">${accountAvatar(name)}<span>${e(name)}</span></a>`;
+    }
+    if (accounts && k === 'Agente') {
+      if (!raw) return '<span class="muted">Sin asignar</span>';
+      return row._agente ? `<a href="/portal/clientes?agente=${Number(row._agente)}">${value}</a>` : value;
     }
     if ((k === 'Cliente' || k === 'Empresa') && row._cliente)
       return `<a href="/clientes/${Number(row._cliente)}">${value}</a>`;
