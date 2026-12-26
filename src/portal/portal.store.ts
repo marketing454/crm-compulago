@@ -107,7 +107,17 @@ export class PortalStore implements OnApplicationShutdown {
         throw new Error('Aplica orden-ensamble-oportunidades.sql para habilitar el campo orden_ensamble en oportunidades.');
       }
     }
-    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.orden_ensamble, o.fecha_facturacion, o.numero_factura, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
+    const [lossReasonCol] = await this.query(
+      "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='motivo_perdida'",
+    );
+    if (!lossReasonCol) {
+      try {
+        await this.query('ALTER TABLE oportunidades ADD COLUMN IF NOT EXISTS motivo_perdida TEXT NULL AFTER numero_factura');
+      } catch {
+        throw new Error('Aplica motivo-perdida-oportunidades.sql para habilitar el campo motivo_perdida en oportunidades.');
+      }
+    }
+    await this.query("SELECT c.documento_cuenta, c.perfil_corporativo, c.cuenta_creada_por, o.creada_por, o.orden_compra, o.orden_ensamble, o.fecha_facturacion, o.numero_factura, o.motivo_perdida, t.contenido, r.token_hash FROM usuarios c JOIN oportunidades o JOIN cuenta_contactos cc JOIN ticket_archivos t JOIN password_resets r LIMIT 0");
     const [optionalClosing] = await this.query(
       "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='oportunidades' AND COLUMN_NAME='fecha_cierre' AND IS_NULLABLE='YES'",
     );
@@ -721,7 +731,7 @@ export class PortalStore implements OnApplicationShutdown {
     return this.transaction(async (db) => {
       const team = canViewCommercialTeam(user);
       const [[record]] = await db.execute<RowDataPacket[]>(
-        "SELECT estado,orden_compra,orden_ensamble,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura FROM oportunidades o WHERE id=?" +
+        "SELECT estado,orden_compra,orden_ensamble,DATE_FORMAT(fecha_facturacion,'%Y-%m-%d') fecha_facturacion,numero_factura,motivo_perdida FROM oportunidades o WHERE id=?" +
           ' AND ' + executiveOpportunitySql +
           (team ? '' : ' AND ' + commercialOpportunityOwnerSql(user) + '=?') + ' FOR UPDATE',
         team ? [id] : [id, user.id],
@@ -731,8 +741,10 @@ export class PortalStore implements OnApplicationShutdown {
 
       const reverted = form.revertido === '1' || form.revertido === true;
       const savedOrder = String(record.orden_compra ?? '').trim();
+      const savedLoss = String(record.motivo_perdida ?? '').trim();
       let billing: { orden_compra?: string; orden_ensamble: string; fecha_facturacion: string; numero_factura: string } | undefined;
       let purchaseOrder: { orden_compra: string } | undefined;
+      let lossReason: { motivo_perdida: string } | undefined;
       const fromOrderOrigin = forecastStageStates.ES.includes(origin) || origin === 'POC';
       const requiresPurchaseOrderForCo = fromOrderOrigin && stage === 'CO';
       const requiresPurchaseOrderForPf = stage === 'PF' && origin !== 'PF' && (!savedOrder || Object.hasOwn(form, 'orden_compra'));
@@ -815,6 +827,28 @@ export class PortalStore implements OnApplicationShutdown {
           };
         }
       }
+      if (stage === 'PERDIDA' && !forecastStageStates.PERDIDA.includes(origin)) {
+        if (!Object.hasOwn(form, 'motivo_perdida')) {
+          if (reverted && savedLoss) {
+            lossReason = { motivo_perdida: savedLoss };
+          } else {
+            return record.estado === origin
+              ? { kind: 'loss-reason-required', loss: { motivo_perdida: savedLoss } } as const
+              : 'conflict';
+          }
+        } else {
+          const submittedLoss = typeof form.motivo_perdida === 'string' ? form.motivo_perdida.trim() : '';
+          if (submittedLoss.length < 5 || submittedLoss.length > 1000) {
+            throw new OperationError('Ingresa el motivo o comentario de la pérdida (entre 5 y 1000 caracteres).');
+          }
+          if (record.estado === stage) {
+            return submittedLoss === savedLoss
+              ? { kind: 'loss-saved', loss: { motivo_perdida: savedLoss } } as const
+              : 'conflict';
+          }
+          lossReason = { motivo_perdida: submittedLoss };
+        }
+      }
       if (record.estado === stage) return 'saved';
       if (billing) {
         if (billing.orden_compra && billing.orden_compra !== savedOrder) {
@@ -827,6 +861,9 @@ export class PortalStore implements OnApplicationShutdown {
       } else if (purchaseOrder) {
         await db.execute('UPDATE oportunidades SET estado=?,orden_compra=? WHERE id=?',
           [stage, purchaseOrder.orden_compra, id]);
+      } else if (lossReason) {
+        await db.execute('UPDATE oportunidades SET estado=?,motivo_perdida=? WHERE id=?',
+          [stage, lossReason.motivo_perdida, id]);
       } else {
         await db.execute('UPDATE oportunidades SET estado=? WHERE id=?', [stage, id]);
       }
@@ -841,6 +878,7 @@ export class PortalStore implements OnApplicationShutdown {
       );
       if (billing) return { kind: 'billed', billing } as const;
       if (purchaseOrder) return { kind: 'purchase-order-saved', purchaseOrder } as const;
+      if (lossReason) return { kind: 'loss-saved', loss: lossReason } as const;
       return 'saved';
     });
   }
@@ -890,7 +928,7 @@ export class PortalStore implements OnApplicationShutdown {
       canSeeOpportunities(user) ? this.query<RowDataPacket>(
         `SELECT o.id,${isCommercialExecutive(user) ? 'c.id' : 'o.cliente_id'} cliente_id,o.asesor_id,o.creada_por,o.asignada_por_equipo,
           ${account.name} razon_social,${account.nit} nit,c.fuente_contacto fuente_cuenta,
-          o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.orden_ensamble,o.numero_factura,
+          o.lineas_solucion,o.valor_estimado,o.probabilidad,o.orden_compra,o.orden_ensamble,o.numero_factura,o.motivo_perdida,
           DATE_FORMAT(o.fecha_facturacion,'%Y-%m-%d') fecha_facturacion,DATE_FORMAT(${opportunityBillingDay},'%Y-%m-%d') fecha_facturacion_efectiva,DATE_FORMAT(o.fecha_cierre,'%Y-%m-%d') fecha_cierre,o.estado,o.tienda,
           DATE_FORMAT(${opportunityCreatedDay},'%d/%m/%Y') fecha_creacion,
           ${opportunityAge} dias,

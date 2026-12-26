@@ -976,6 +976,9 @@ class PortalController {
     if (typeof result === 'object' && result.kind === 'billing-required') {
       return reply.code(422).send({ code: 'FACTURACION_REQUERIDA', billing: result.billing });
     }
+    if (typeof result === 'object' && result.kind === 'loss-reason-required') {
+      return reply.code(422).send({ code: 'MOTIVO_PERDIDA_REQUERIDO', loss: result.loss });
+    }
     if (!request.headers.accept?.includes('application/json')) {
       return reply.redirect('/app/oportunidades/forecast?toast=guardado', HttpStatus.SEE_OTHER);
     }
@@ -986,6 +989,7 @@ class PortalController {
       reverted,
       ...(typeof result === 'object' && 'billing' in result ? { billing: result.billing } : {}),
       ...(typeof result === 'object' && 'purchaseOrder' in result ? { purchaseOrder: result.purchaseOrder } : {}),
+      ...(typeof result === 'object' && 'loss' in result ? { loss: result.loss } : {}),
     });
   }
 

@@ -401,6 +401,13 @@ if (editableBoard) {
           payloadKey: 'billing',
           matches: (source, destination) => source !== 'F' && destination === 'F',
         },
+        {
+          dialog: document.querySelector('#opportunity-loss-dialog'),
+          fields: ['motivo_perdida'],
+          code: 'MOTIVO_PERDIDA_REQUERIDO',
+          payloadKey: 'loss',
+          matches: (source, destination) => source !== 'PERDIDA' && destination === 'PERDIDA',
+        },
       ]
     : [
         {
@@ -487,7 +494,9 @@ if (editableBoard) {
     if (!form) return;
     const saveBtn = form.querySelector('[data-move-save]');
     const cancelBtns = [...form.querySelectorAll('[data-move-cancel]')];
-    saveBtn.disabled = savingDetails || !form.matches(':valid');
+    const lossField = form.elements.namedItem('motivo_perdida');
+    const lossValid = !lossField || lossField.value.trim().length >= 5;
+    saveBtn.disabled = savingDetails || !form.matches(':valid') || !lossValid;
     for (const button of cancelBtns) button.disabled = savingDetails;
   }
 
@@ -538,6 +547,18 @@ if (editableBoard) {
     const cancelBtns = [...form.querySelectorAll('[data-move-cancel]')];
     form.addEventListener('input', () => syncDetailsForm(config));
     form.addEventListener('change', () => syncDetailsForm(config));
+    for (const presetBtn of form.querySelectorAll('[data-loss-preset]')) {
+      presetBtn.addEventListener('click', () => {
+        const area = form.elements.namedItem('motivo_perdida');
+        if (!area) return;
+        const prefix = presetBtn.dataset.lossPreset + ': ';
+        const current = area.value.trim();
+        area.value = current && !current.startsWith(prefix) ? prefix + current : prefix;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        syncDetailsForm(config);
+      });
+    }
     for (const button of cancelBtns) button.addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', (event) => {
       if (savingDetails) event.preventDefault();
@@ -634,6 +655,13 @@ if (editableBoard) {
         const field = card.querySelector('[data-card-field="order"]');
         if (field) {
           field.textContent = field.title = result.purchaseOrder.orden_compra;
+          field.parentElement.hidden = false;
+        }
+      }
+      if (result.loss?.motivo_perdida) {
+        const field = card.querySelector('[data-card-field="loss-reason"]');
+        if (field) {
+          field.textContent = field.title = result.loss.motivo_perdida;
           field.parentElement.hidden = false;
         }
       }

@@ -600,6 +600,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           ${pipelineCardField('assembly-order', 'Orden de ensamble', row.orden_ensamble, !row.orden_ensamble)}
           ${pipelineCardField('invoice', 'Factura', row.numero_factura, !row.numero_factura)}
           ${pipelineCardField('invoice-date', 'Facturación', displayDate(row.fecha_facturacion), !row.fecha_facturacion)}
+          ${pipelineCardField('loss-reason', 'Motivo de pérdida', row.motivo_perdida, !row.motivo_perdida)}
           ${row.estado !== code ? pipelineCardField('previous-status', 'Estado registrado', opportunityStateLabel(row.estado)) : ''}
         `)}
         <div class="pipeline-card-actions pipeline-forecast-actions" aria-label="Acciones rápidas de la oportunidad OPT-${id}">
@@ -638,7 +639,7 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
         <button type="submit" class="pipeline-tool">Aplicar</button>
       </form>
       ${listParams.size ? `<a href="${path}" class="pipeline-tool">Limpiar filtros</a>` : '<button type="button" class="pipeline-tool" data-clear-pipeline-filters>Limpiar filtros</button>'}`,
-  }) + opportunityPurchaseOrderDialog() + opportunityBillingDialog() + (superAdmin ? pipelineHistoryDialog(true, token) : '');
+  }) + opportunityPurchaseOrderDialog() + opportunityBillingDialog() + opportunityLossDialog() + (superAdmin ? pipelineHistoryDialog(true, token) : '');
 }
 
 function opportunityPurchaseOrderDialog() {
@@ -688,6 +689,41 @@ function opportunityBillingDialog() {
           <input name="fecha_facturacion" type="date" required></label>
         <label><span>Número de factura <span class="required-indicator" aria-hidden="true">*</span></span>
           <input name="numero_factura" required maxlength="80" pattern=".*\\S.*" title="Ingresa un número de factura válido." placeholder="Ej. ECGC15151"></label>
+      </div>
+      <div class="account-opening-actions">
+        <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
+        <button type="submit" data-move-save disabled>Guardar y mover</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+function opportunityLossDialog() {
+  const presets = [
+    'Precio / presupuesto',
+    'Eligió competencia',
+    'Proyecto cancelado',
+    'Sin respuesta del cliente',
+    'Tiempo de entrega',
+  ];
+  return `<dialog id="opportunity-loss-dialog" class="pipeline-transition-dialog" aria-labelledby="loss-dialog-title" aria-describedby="loss-dialog-description">
+    <form>
+      <div class="account-opening-head">
+        <h2 id="loss-dialog-title">Registrar motivo de pérdida</h2>
+        <button type="button" class="icon-btn" data-move-cancel aria-label="Cerrar">${icon('X')}</button>
+      </div>
+      <div class="account-opening-body">
+        <div class="account-opening-preview is-loss">
+          <div class="account-opening-account">${icon('TriangleAlert')}<strong data-move-title></strong></div>
+          <div class="account-opening-preview-meta"><span data-move-origin-label>Estudio</span>${icon('ArrowRight')}<span>Perdida</span><b data-move-nit hidden></b></div>
+        </div>
+        <p id="loss-dialog-description">Explica brevemente por qué se perdió esta oportunidad antes de moverla a Perdida.</p>
+        <p class="account-opening-error" data-move-error role="alert" hidden></p>
+        <div class="loss-reason-presets" role="group" aria-label="Motivos frecuentes">
+          ${presets.map((label) => `<button type="button" class="loss-preset-chip" data-loss-preset="${e(label)}">${e(label)}</button>`).join('')}
+        </div>
+        <label><span>Motivo o comentario de pérdida <span class="required-indicator" aria-hidden="true">*</span></span>
+          <textarea name="motivo_perdida" required minlength="5" maxlength="1000" rows="4" placeholder="Ej. El cliente eligió otra propuesta por precio, canceló el proyecto o no hubo respuesta…" autofocus></textarea></label>
       </div>
       <div class="account-opening-actions">
         <button type="button" class="btn secondary" data-move-cancel>Cancelar</button>
@@ -1491,7 +1527,7 @@ const compactColumns: Record<string, string[]> = {
   auditoria: ['Fecha', 'Usuario', 'Evento'],
   noticias: ['Título', 'Categoría', 'Estado'],
 };
-const longFields = new Set(['Descripción', 'Mensaje', 'Contenido', 'Motivo', 'Resumen']);
+const longFields = new Set(['Descripción', 'Mensaje', 'Contenido', 'Motivo', 'Motivo de pérdida', 'Resumen']);
 const statFields = new Set(['Tickets', 'Clientes', 'Cuentas', 'Agentes', 'Individuales']);
 
 const drawerCalendarLabels: Record<ActivityType, string> = {

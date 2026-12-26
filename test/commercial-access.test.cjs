@@ -493,3 +493,53 @@ test('Estudio y Por orden de compra exigen número de orden de compra obligatori
   });
   assert.equal(await store.moveOpportunity(user, 30, 'CO', 'PF', '127.0.0.1'), 'saved');
 });
+
+test('cualquier etapa de oportunidades exige motivo o comentario obligatorio al pasar a Perdida', async () => {
+  const store = Object.create(PortalStore.prototype);
+  const user = profile('EJECUTIVO_CORP');
+  for (const origin of ['ES', 'NUEVA', 'POC', 'CO', 'PF', 'F', 'GANADA']) {
+    let current = { estado: origin, orden_compra: null, orden_ensamble: null, fecha_facturacion: null, numero_factura: null, motivo_perdida: null };
+    const writes = [];
+    store.transaction = async (work) => work({
+      execute: async (sql, params) => {
+        if (sql.startsWith('SELECT estado')) return [[current]];
+        writes.push({ sql, params });
+        if (sql.startsWith('UPDATE oportunidades')) {
+          current = { ...current, estado: params[0], motivo_perdida: params[1] };
+        }
+        return [{}];
+      },
+    });
+    const moveToLoss = (form) => store.moveOpportunity(user, 45, origin, 'PERDIDA', '127.0.0.1', form);
+    assert.deepEqual(await moveToLoss(), { kind: 'loss-reason-required', loss: { motivo_perdida: '' } });
+    await assert.rejects(moveToLoss({ motivo_perdida: '   ' }), /motivo o comentario/);
+    await assert.rejects(moveToLoss({ motivo_perdida: 'abc' }), /motivo o comentario/);
+    assert.equal(writes.length, 0);
+
+    assert.deepEqual(await moveToLoss({ motivo_perdida: '  El cliente eligió otra propuesta por precio.  ' }), {
+      kind: 'loss-saved',
+      loss: { motivo_perdida: 'El cliente eligió otra propuesta por precio.' },
+    });
+    assert.deepEqual(writes[0].params, ['PERDIDA', 'El cliente eligió otra propuesta por precio.', 45]);
+    assert.equal(writes[1].params[1], 'OPORTUNIDADES_ESTADO');
+    assert.deepEqual(await moveToLoss({ motivo_perdida: 'El cliente eligió otra propuesta por precio.' }), {
+      kind: 'loss-saved',
+      loss: { motivo_perdida: 'El cliente eligió otra propuesta por precio.' },
+    });
+    assert.equal(await moveToLoss({ motivo_perdida: 'Otro motivo distinto' }), 'conflict');
+  }
+
+  const html = forecastPipeline(user, {
+    opportunities: [{
+      id: 45, cliente_id: 10, razon_social: 'JONAN SAS', nit: '890400719-2',
+      estado: 'PERDIDA', valor_estimado: 5000000, lineas_solucion: 'COMPUTO',
+      motivo_perdida: 'Presupuesto congelado hasta Q2', dias: 2,
+    }],
+    filters: {},
+    executives: [],
+  }, 'tok');
+  assert.match(html, /id="opportunity-loss-dialog"/);
+  assert.match(html, /Registrar motivo de pérdida/);
+  assert.match(html, /data-card-field="loss-reason"/);
+  assert.match(html, /Presupuesto congelado hasta Q2/);
+});

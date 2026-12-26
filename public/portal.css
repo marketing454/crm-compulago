@@ -2841,6 +2841,57 @@ button.pipeline-action {
   color: #075b46;
   font-weight: 650;
 }
+.account-opening-preview.is-loss {
+  border-color: #f3d2d7;
+  border-left-color: #b43448;
+  background: #fdf5f6;
+}
+.account-opening-preview.is-loss .account-opening-account .icon {
+  color: #b43448;
+}
+.account-opening-preview.is-loss .account-opening-preview-meta span:last-of-type {
+  background: #fae1e5;
+  color: #9f2438;
+}
+.loss-reason-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.loss-preset-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #d6e3de;
+  background: #f8fbfa;
+  color: #2f4f4a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.loss-preset-chip:hover {
+  background: #fdf0f2;
+  border-color: #e6b8c0;
+  color: #9f2438;
+}
+.account-opening-body textarea {
+  width: 100%;
+  min-height: 98px;
+  padding: 11px 13px;
+  border: 1px solid #cddcd6;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--dark);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.account-opening-body textarea:focus {
+  outline: none;
+  border-color: #0b7a5c;
+  box-shadow: 0 0 0 3px rgba(11, 122, 92, 0.14);
+}
 .account-opening-body > p {
   color: var(--muted);
 }
