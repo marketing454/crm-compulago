@@ -353,10 +353,10 @@ function pipelineQuickLink(href: string, label: string, symbol: string) {
 }
 
 function pipelineBoard({
-  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', endAction = '', serverFiltered = false, historyButton = '',
+  forecast = false, editable, title, count, stages, stageOptions, filters, columns, list, primaryAction = '', endAction = '', serverFiltered = false, historyButton = '', groupToggle = '',
 }: {
   forecast?: boolean; editable: boolean; title: string; count: number; stages: number;
-  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; endAction?: string; serverFiltered?: boolean; historyButton?: string;
+  stageOptions: string; filters: string; columns: string; list: string; primaryAction?: string; endAction?: string; serverFiltered?: boolean; historyButton?: string; groupToggle?: string;
 }) {
   const entity = forecast ? (count === 1 ? 'oportunidad' : 'oportunidades') : (count === 1 ? 'cuenta' : 'cuentas');
   const search = forecast ? 'Buscar cuenta, NIT o ID' : 'Buscar cuenta o NIT';
@@ -368,6 +368,7 @@ function pipelineBoard({
         <label class="pipeline-search">${icon('Search')}<input type="search" maxlength="180" data-pipeline-search placeholder="${search}" aria-label="${search}"></label>
         ${primaryAction}
         ${editable ? `<button type="button" class="pipeline-tool pipeline-undo-btn" data-pipeline-undo hidden>${icon('Undo2')}<span>Deshacer</span></button>` : ''}
+        ${groupToggle}
         ${historyButton}
         <details class="pipeline-filters${serverFiltered ? ' has-filters' : ''}" data-pipeline-popover${serverFiltered ? ' data-server-filtered' : ''}>
           <summary class="pipeline-tool">${icon('SlidersHorizontal')}Filtros</summary>
@@ -576,7 +577,13 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
       const ownerTooltip = advisorName && advisorName !== creatorName
         ? `Creada por ${creatorName} · Asignada a ${advisorName}`
         : `Creada por ${creatorName}`;
-      return `<li class="pipeline-card" data-account-card data-record-id="${id}"${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
+      const nitDigits = String(row.nit || '').replace(/\D/g, '');
+      const groupKey = Number(row.cliente_id)
+        ? 'c:' + Number(row.cliente_id)
+        : nitDigits
+          ? 'n:' + nitDigits
+          : 't:' + name.trim().toLocaleLowerCase('es-CO');
+      return `<li class="pipeline-card" data-account-card data-record-id="${id}" data-account-group="${e(groupKey)}" data-account-title="${e(name)}" data-account-initials="${e(initials)}" data-account-href="${e(account && canOpenAccounts ? account : '')}" data-account-solutions="${e(row.lineas_solucion || '')}" data-account-creator="${e(creatorName)}"${movable ? '' : ' data-pipeline-readonly'} data-amount="${amount}" data-board-name="${e([id, 'OPT-' + id, name, row.lineas_solucion].filter(Boolean).join(' '))}"
         data-board-nit="${e(row.nit)}" data-board-probability="${e(probability?.code)}">
         <div class="pipeline-card-title">
           ${movable ? `<span class="pipeline-grip" data-account-grip aria-hidden="true" title="Arrastrar oportunidad">${icon('GripVertical')}</span>` : ''}
@@ -584,6 +591,13 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
           <div class="pipeline-card-identity">
             ${canOpenEditor ? `<a href="${edit}" title="${e(name)}" data-pipeline-card-name>${e(name)}</a>` : `<strong title="${e(name)}" data-pipeline-card-name>${e(name)}</strong>`}
             <span class="pipeline-card-owner" data-card-owner title="${e(ownerTooltip)}">${icon('UserRound')}<span>${e(creatorName)}</span></span>
+          </div>
+          <div class="pipeline-compact-meta">
+            <div class="pipeline-compact-left">
+              <span class="pipeline-compact-id">OPT-${id}</span>
+              <span class="pipeline-compact-sol" title="${e(row.lineas_solucion || '—')}">${e(row.lineas_solucion || '—')}</span>
+            </div>
+            <strong class="pipeline-compact-amount">${money(amount)}</strong>
           </div>
           ${canOpenEditor ? pipelineQuickLink(edit, 'Editar oportunidad', 'SquarePen') : ''}
         </div>
@@ -622,9 +636,12 @@ export function forecastPipeline(user: User, data: Awaited<ReturnType<PortalStor
     ? `<button type="button" class="pipeline-tool pipeline-primary-btn" data-open-forecast-opportunity
       aria-haspopup="dialog" aria-controls="forecast-opportunity-dialog">${icon('Plus')}Crear oportunidad</button>`
     : '';
+  const groupToggleBtn = `<button type="button" class="pipeline-tool pipeline-group-btn is-active" data-forecast-group-toggle
+    aria-pressed="true" aria-label="Agrupar por cuenta" data-pipeline-tip="Agrupado por cuenta (clic para vista individual)">${icon('Layers')}</button>`;
   return pipelineBoard({
     forecast: true, editable: true, title: 'Forecast de oportunidades', count: included, stages: definitions.length, columns, list: canOpenAccounts ? '' : list,
     endAction: createOpportunityBtn,
+    groupToggle: groupToggleBtn,
     historyButton: superAdmin ? `<button type="button" class="pipeline-tool pipeline-history-btn" data-open-pipeline-history
       aria-label="Historial de cambios" title="Historial de cambios" data-pipeline-tip="Historial de cambios"
       aria-haspopup="dialog" aria-controls="pipeline-history-dialog">${icon('History')}</button>` : '',

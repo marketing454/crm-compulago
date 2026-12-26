@@ -542,4 +542,6 @@ test('cualquier etapa de oportunidades exige motivo o comentario obligatorio al 
   assert.match(html, /Registrar motivo de pérdida/);
   assert.match(html, /data-card-field="loss-reason"/);
   assert.match(html, /Presupuesto congelado hasta Q2/);
+  assert.match(html, /data-forecast-group-toggle/);
+  assert.match(html, /data-account-group="c:10"/);
 });

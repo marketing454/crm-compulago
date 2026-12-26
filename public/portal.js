@@ -208,8 +208,181 @@ function connectPipelineFilters(board, signal) {
   const listBase = list ? new URL(list.href) : null;
   const stages = [...board.querySelectorAll('[data-account-stage]')];
   const popovers = [...page.querySelectorAll('[data-pipeline-popover]')];
+  const groupToggle = forecast ? page.querySelector('[data-forecast-group-toggle]') : null;
+  let grouped = forecast && localStorage.getItem('crm-forecast-grouped') !== '0';
   const currency = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
   const normalize = (text) => text.toLocaleLowerCase('es-CO').normalize('NFD').replace(/\p{M}/gu, '');
+
+  function groupSvg(paths, size = 14) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.9');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d);
+      svg.append(p);
+    }
+    return svg;
+  }
+
+  function syncGroupButton() {
+    if (!groupToggle) return;
+    groupToggle.classList.toggle('is-active', grouped);
+    groupToggle.setAttribute('aria-pressed', String(grouped));
+    const tip = grouped ? 'Agrupado por cuenta (clic para vista individual)' : 'Agrupar oportunidades por cuenta';
+    groupToggle.dataset.pipelineTip = tip;
+    groupToggle.setAttribute('aria-label', tip);
+  }
+
+  function syncForecastGroups() {
+    if (!forecast) return;
+    for (const stage of stages) {
+      const stageList = stage.querySelector('[data-stage-cards]');
+      if (!stageList) continue;
+      const cards = [...stageList.querySelectorAll('[data-account-card]')];
+      for (const card of cards) {
+        card.classList.remove('is-grouped-item', 'has-mixed-owners');
+      }
+      if (!grouped) {
+        stageList.replaceChildren(...cards);
+        continue;
+      }
+
+      const visibleBuckets = new Map();
+      const order = [];
+      const hiddenCards = [];
+      for (const card of cards) {
+        if (card.hidden) {
+          hiddenCards.push(card);
+          continue;
+        }
+        const gKey = card.dataset.accountGroup || ('r:' + card.dataset.recordId);
+        if (!visibleBuckets.has(gKey)) {
+          visibleBuckets.set(gKey, []);
+          order.push(gKey);
+        }
+        visibleBuckets.get(gKey).push(card);
+      }
+
+      const fragment = document.createDocumentFragment();
+      for (const gKey of order) {
+        const bucket = visibleBuckets.get(gKey);
+        if (bucket.length < 2) {
+          fragment.append(bucket[0]);
+          continue;
+        }
+        const first = bucket[0];
+        const groupLi = document.createElement('li');
+        groupLi.className = 'pipeline-group-card';
+        groupLi.dataset.pipelineGroup = gKey;
+
+        const head = document.createElement('div');
+        head.className = 'pipeline-group-head';
+
+        const avatar = document.createElement('span');
+        avatar.className = 'pipeline-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = first.dataset.accountInitials || 'EM';
+
+        const identity = document.createElement('div');
+        identity.className = 'pipeline-group-identity';
+
+        const nameRow = document.createElement('div');
+        nameRow.className = 'pipeline-group-name-row';
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = first.dataset.accountTitle || 'Cuenta';
+        titleEl.title = first.dataset.accountTitle || '';
+        const countPill = document.createElement('span');
+        countPill.className = 'pipeline-group-count';
+        countPill.textContent = `${bucket.length} OPT`;
+        nameRow.append(titleEl, countPill);
+
+        const creators = [...new Set(bucket.map((c) => (c.dataset.accountCreator || '').trim()).filter(Boolean))];
+        const mixedOwners = creators.length > 1;
+        const metaRow = document.createElement('div');
+        metaRow.className = 'pipeline-group-meta';
+        const ownerSpan = document.createElement('span');
+        ownerSpan.className = 'pipeline-group-owner';
+        ownerSpan.title = mixedOwners ? creators.join(' · ') : (creators[0] || 'Sin asignar');
+        ownerSpan.append(
+          groupSvg(['M18 20a6 6 0 0 0-12 0', 'M12 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'], 12),
+          document.createTextNode(mixedOwners ? `${creators.length} ejecutivos` : (creators[0] || 'Sin asignar')),
+        );
+        metaRow.append(ownerSpan);
+        identity.append(nameRow, metaRow);
+        head.append(avatar, identity);
+
+        const totalAmount = bucket.reduce((sum, c) => sum + Number(c.dataset.amount || 0), 0);
+        const allSolutions = [...new Set(
+          bucket.flatMap((c) => String(c.dataset.accountSolutions || '').split(',').map((s) => s.trim()).filter(Boolean)),
+        )];
+        const summaryRow = document.createElement('div');
+        summaryRow.className = 'pipeline-group-summary';
+        const solWrap = document.createElement('div');
+        const solLabel = document.createElement('span');
+        solLabel.textContent = 'Soluciones';
+        const solVal = document.createElement('strong');
+        solVal.textContent = allSolutions.length ? allSolutions.join(', ') : '—';
+        solVal.title = solVal.textContent;
+        solWrap.append(solLabel, solVal);
+
+        const valWrap = document.createElement('div');
+        valWrap.className = 'pipeline-group-total';
+        const valLabel = document.createElement('span');
+        valLabel.textContent = 'Total en etapa';
+        const valNum = document.createElement('strong');
+        valNum.textContent = '$' + currency.format(totalAmount);
+        valWrap.append(valLabel, valNum);
+        summaryRow.append(solWrap, valWrap);
+
+        const itemsUl = document.createElement('ul');
+        itemsUl.className = 'pipeline-group-items';
+        for (const card of bucket) {
+          card.classList.add('is-grouped-item');
+          if (mixedOwners) card.classList.add('has-mixed-owners');
+          itemsUl.append(card);
+        }
+
+        const foot = document.createElement('div');
+        foot.className = 'pipeline-group-foot';
+        if (first.dataset.accountHref) {
+          const acctLink = document.createElement('a');
+          acctLink.className = 'pipeline-action';
+          acctLink.href = first.dataset.accountHref;
+          acctLink.title = 'Ver cuenta';
+          acctLink.setAttribute('aria-label', 'Ver cuenta');
+          acctLink.append(groupSvg(['M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18', 'M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2', 'M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2', 'M10 6h4', 'M10 10h4', 'M10 14h4', 'M10 18h4'], 15));
+          foot.append(acctLink);
+        }
+        const nitSpan = document.createElement('span');
+        nitSpan.className = 'pipeline-card-nit';
+        nitSpan.textContent = first.dataset.boardNit || 'Sin NIT';
+        nitSpan.title = first.dataset.boardNit ? 'ID / NIT ' + first.dataset.boardNit : 'Sin NIT';
+        foot.append(nitSpan);
+
+        groupLi.append(head, summaryRow, itemsUl, foot);
+        fragment.append(groupLi);
+      }
+      for (const card of hiddenCards) fragment.append(card);
+      stageList.replaceChildren(fragment);
+    }
+  }
+
+  groupToggle?.addEventListener('click', () => {
+    grouped = !grouped;
+    try { localStorage.setItem('crm-forecast-grouped', grouped ? '1' : '0'); } catch {}
+    syncGroupButton();
+    syncForecastGroups();
+  });
+  syncGroupButton();
 
   function refresh() {
     const query = search.value.trim();
@@ -217,7 +390,7 @@ function connectPipelineFilters(board, signal) {
     const nit = /^[\d.\s-]+$/.test(query) ? query.replace(/\D/g, '') : '';
     let count = 0;
     for (const stage of stages) {
-      const cards = [...stage.querySelector('[data-stage-cards]').children];
+      const cards = [...stage.querySelectorAll('[data-account-card]')];
       const key = stage.dataset.accountStage || '__sin_estado';
       let visible = 0;
       let amount = 0;
@@ -240,6 +413,7 @@ function connectPipelineFilters(board, signal) {
       stage.querySelector('[data-stage-empty]').hidden = visible > 0;
       if (!stage.dataset.accountStage) stage.hidden = cards.length === 0;
     }
+    syncForecastGroups();
     const totalStages = stages.filter((stage) => !stage.hidden).length;
     const entity = forecast ? (count === 1 ? ' oportunidad' : ' oportunidades') : (count === 1 ? ' cuenta' : ' cuentas');
     summary.textContent = count + entity + ' en ' + totalStages + ' etapas';
@@ -717,7 +891,8 @@ if (editableBoard) {
       return true;
     } catch {
       if (!requiresCheck) {
-        sourceList.insertBefore(card, next?.parentElement === sourceList ? next : null);
+        const targetList = sourceList.isConnected ? sourceList : source.querySelector('[data-stage-cards]');
+        targetList.insertBefore(card, next?.parentElement === targetList ? next : null);
         refreshPipeline();
       }
       if (restoreFocus) trigger.focus();
@@ -810,6 +985,7 @@ if (editableBoard) {
     drag.offsetX = drag.startX - bounds.left;
     drag.offsetY = drag.startY - bounds.top;
     drag.preview = drag.card.cloneNode(true);
+    drag.preview.classList.remove('is-grouped-item', 'has-mixed-owners');
     drag.preview.classList.add('pipeline-drag-preview');
     drag.preview.inert = true;
     drag.preview.setAttribute('aria-hidden', 'true');
